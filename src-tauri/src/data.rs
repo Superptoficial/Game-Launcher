@@ -62,6 +62,8 @@ pub struct Data {
     pub daily: HashMap<i64, HashMap<String, u64>>,
     /// Folder shortcuts the user added to a game (saves, mods, configs).
     pub folders: HashMap<String, Vec<Folder>>,
+    /// Daily lowest price per wishlist game: (day, price).
+    pub price_history: HashMap<String, Vec<(i64, f64)>>,
     pub playtime: HashMap<String, u64>,
     pub last_played: HashMap<String, i64>,
     pub custom_games: Vec<CustomGame>,

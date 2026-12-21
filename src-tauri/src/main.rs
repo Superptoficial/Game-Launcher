@@ -436,6 +436,119 @@ async fn import_backup(app: AppHandle, state: S<'_>) -> Result<Option<Value>, St
     Ok(Some(v["local"].clone()))
 }
 
+// ---------------- Prices, status, updates feed ----------------
+
+#[tauri::command]
+async fn game_deals(state: S<'_>, key: String) -> Result<Value, String> {
+    let g = find(&state, &key)?;
+    let steam = (g.store == "steam").then_some(g.id.as_str());
+    net::game_deals(steam, &g.name).await
+}
+
+#[tauri::command]
+fn price_history(state: S, id: String) -> Vec<(i64, f64)> {
+    state.data.lock().unwrap().price_history.get(&id).cloned().unwrap_or_default()
+}
+
+#[tauri::command]
+async fn server_status() -> Value {
+    net::server_status().await
+}
+
+/// Latest news for several Steam games at once, newest first.
+#[tauri::command]
+async fn updates_feed(app_ids: Vec<String>) -> Result<Value, String> {
+    let ids: Vec<String> = app_ids.into_iter().filter(|i| digits(i).is_ok()).take(40).collect();
+    let handles: Vec<_> = ids
+        .into_iter()
+        .map(|id| tauri::async_runtime::spawn(async move { (id.clone(), net::steam_news(&id).await) }))
+        .collect();
+    let mut items = Vec::new();
+    for h in handles {
+        if let Ok((id, Ok(Value::Array(list)))) = h.await {
+            for mut n in list.into_iter().take(3) {
+                n["app_id"] = json!(id);
+                items.push(n);
+            }
+        }
+    }
+    items.sort_by(|a, b| b["date"].as_i64().cmp(&a["date"].as_i64()));
+    Ok(Value::Array(items))
+}
+
+// ---------------- Mod managers ----------------
+
+fn mod_tool_paths() -> Vec<(String, std::path::PathBuf)> {
+    let env = |k: &str| std::env::var(k).ok().map(std::path::PathBuf::from);
+    let mut c: Vec<(&str, Option<std::path::PathBuf>)> = vec![
+        ("Vortex (Nexus Mods)", env("ProgramFiles").map(|p| p.join(r"Black Tree Gaming Ltd\Vortex\Vortex.exe"))),
+        ("r2modman (Thunderstore)", env("LOCALAPPDATA").map(|p| p.join(r"Programs\r2modman\r2modman.exe"))),
+        ("Gale (Thunderstore)", env("LOCALAPPDATA").map(|p| p.join(r"Gale\gale.exe"))),
+        ("CurseForge", env("LOCALAPPDATA").map(|p| p.join(r"Programs\CurseForge Windows\CurseForge.exe"))),
+        ("Mod Organizer 2", env("ProgramFiles").map(|p| p.join(r"Mod Organizer 2\ModOrganizer.exe"))),
+        ("Modrinth App", env("LOCALAPPDATA").map(|p| p.join(r"Modrinth App\Modrinth App.exe"))),
+    ];
+    c.push(("Modrinth App", env("ProgramFiles").map(|p| p.join(r"Modrinth App\Modrinth App.exe"))));
+    let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for (name, path) in c {
+        if let Some(p) = path.filter(|p| p.exists()) {
+            if !out.iter().any(|(n, _)| n == name) {
+                out.push((name.to_string(), p));
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn mod_tools() -> Vec<Value> {
+    mod_tool_paths().into_iter().map(|(n, p)| json!({ "name": n, "path": p.to_string_lossy() })).collect()
+}
+
+#[tauri::command]
+fn open_tool(path: String) -> Result<(), String> {
+    // Only programs we detected ourselves can be started.
+    let p = mod_tool_paths().into_iter().find(|(_, p)| p.to_string_lossy() == path).ok_or("Unknown program")?.1;
+    std::process::Command::new(&p).current_dir(p.parent().unwrap_or(Path::new("."))).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ---------------- Custom background ----------------
+
+/// Copies a chosen image or video into the app's folder and returns its path.
+#[tauri::command]
+async fn set_background(app: AppHandle) -> Result<Option<String>, String> {
+    let Some(file) = app.dialog().file().set_title("Choose a background").add_filter("Images and videos", &["jpg", "jpeg", "png", "webp", "gif", "mp4", "webm"]).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let src = file.into_path().map_err(|e| e.to_string())?;
+    let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+    let meta = std::fs::metadata(&src).map_err(|e| e.to_string())?;
+    if meta.len() > 300 * 1024 * 1024 {
+        return Err("That file is too big (max 300 MB)".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("background.") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let dest = dir.join(format!("background.{ext}"));
+    std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+    Ok(Some(dest.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn clear_background(app: AppHandle) {
+    if let Ok(dir) = app.path().app_data_dir() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("background.") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 // ---------------- Drives ----------------
 
 #[derive(Serialize)]
@@ -755,8 +868,16 @@ async fn update_prices(app: &AppHandle) -> Result<Vec<WishItem>, String> {
         let mut d = state.data.lock().unwrap();
         let alerts_on = d.settings.price_alerts;
         let mut alerts = Vec::new();
+        let d = &mut *d;
+        let d_hist = &mut d.price_history;
         for w in d.wishlist.iter_mut() {
             if let Some((_, p)) = prices.iter().find(|(id, _)| id == &w.id) {
+                let day = today();
+                let hist = d_hist.entry(w.id.clone()).or_default();
+                match hist.last_mut() {
+                    Some(last) if last.0 == day => last.1 = last.1.min(p.price),
+                    _ => hist.push((day, p.price)),
+                }
                 w.price = Some(p.price);
                 w.retail = Some(p.retail);
                 w.store = Some(p.store.clone());
@@ -895,7 +1016,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_games, get_running, launch_game, add_custom_game, rename_custom_game, remove_custom_game,
             folder_size, uninstall_game, get_drives, check_update, install_update, app_version,
-            get_daily, free_games, steam_friends, game_folders, add_game_folder, remove_game_folder, export_backup, import_backup, open_folder, open_store_page, open_url,
+            get_daily, free_games, steam_friends, game_deals, price_history, server_status, updates_feed, mod_tools, open_tool, set_background, clear_background, game_folders, add_game_folder, remove_game_folder, export_backup, import_backup, open_folder, open_store_page, open_url,
             store_info, steam_news, achievements,
             sgdb_search, sgdb_images, set_art, auto_art,
             get_settings, save_settings, set_tray_favorites,

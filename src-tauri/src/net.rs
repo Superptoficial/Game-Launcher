@@ -124,16 +124,60 @@ pub struct Price {
     pub deal_id: String,
 }
 
+async fn stores() -> Value {
+    get_json("https://www.cheapshark.com/api/1.0/stores", None).await.unwrap_or(Value::Null)
+}
+
+fn store_name(stores: &Value, sid: &str) -> String {
+    stores.as_array().and_then(|a| a.iter().find(|s| s["storeID"].as_str() == Some(sid))).and_then(|s| s["storeName"].as_str()).unwrap_or("Store").to_string()
+}
+
+fn num(v: &Value) -> f64 {
+    v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()).unwrap_or(f64::MAX)
+}
+
+/// Every shop's current price for one game, like a key-shop comparison.
+pub async fn game_deals(steam_app: Option<&str>, title: &str) -> Result<Value, String> {
+    let search = match steam_app {
+        Some(id) => get_json(&format!("https://www.cheapshark.com/api/1.0/games?steamAppID={id}"), None).await?,
+        None => Value::Null,
+    };
+    let mut hit = search.as_array().and_then(|a| a.first().cloned());
+    if hit.is_none() {
+        let by_name = get_json(&format!("https://www.cheapshark.com/api/1.0/games?title={}&limit=5", encode(title)), None).await?;
+        let want = normalize(title);
+        let list = by_name.as_array().cloned().unwrap_or_default();
+        hit = list.iter().find(|g| g["external"].as_str().map(normalize) == Some(want.clone())).cloned();
+    }
+    let Some(hit) = hit else { return Ok(Value::Null) };
+    let id = hit["gameID"].as_str().unwrap_or_default().to_string();
+    let (info, stores) = (get_json(&format!("https://www.cheapshark.com/api/1.0/games?id={id}"), None).await?, stores().await);
+    let mut deals: Vec<Value> = info["deals"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|d| json!({
+            "store": store_name(&stores, d["storeID"].as_str().unwrap_or_default()),
+            "price": num(&d["price"]), "retail": num(&d["retailPrice"]), "savings": num(&d["savings"]),
+            "url": format!("https://www.cheapshark.com/redirect?dealID={}", d["dealID"].as_str().unwrap_or_default()),
+        }))
+        .collect();
+    deals.sort_by(|a, b| a["price"].as_f64().unwrap_or(0.0).total_cmp(&b["price"].as_f64().unwrap_or(0.0)));
+    Ok(json!({
+        "id": id, "title": info["info"]["title"], "thumb": info["info"]["thumb"],
+        "lowest_ever": num(&info["cheapestPriceEver"]["price"]), "lowest_ever_date": info["cheapestPriceEver"]["date"],
+        "deals": deals,
+    }))
+}
+
 pub async fn best_prices(ids: &[String]) -> Result<Vec<(String, Price)>, String> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    let stores = get_json("https://www.cheapshark.com/api/1.0/stores", None).await.unwrap_or(Value::Null);
-    let store_name = |sid: &str| -> String {
-        stores.as_array().and_then(|a| a.iter().find(|s| s["storeID"].as_str() == Some(sid))).and_then(|s| s["storeName"].as_str()).unwrap_or("Store").to_string()
-    };
+    let stores = stores().await;
+    let store_name = |sid: &str| store_name(&stores, sid);
     let json = get_json(&format!("https://www.cheapshark.com/api/1.0/games?ids={}", ids.join(",")), None).await?;
-    let num = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::MAX);
     let mut out = Vec::new();
     for id in ids {
         let deals = json[id]["deals"].as_array().cloned().unwrap_or_default();
@@ -187,4 +231,49 @@ pub async fn steam_friends(key: &str, steam_id: &str) -> Result<Value, String> {
         }
     }
     Ok(Value::Array(out))
+}
+
+// ---------------- Service status ----------------
+
+async fn statuspage(name: &str, url: &str, page: &str) -> Value {
+    match get_json(url, None).await {
+        Ok(v) => {
+            let ind = v["status"]["indicator"].as_str().unwrap_or("unknown");
+            let level = match ind { "none" => "good", "minor" => "minor", "major" | "critical" => "major", _ => "unknown" };
+            json!({ "name": name, "level": level, "text": v["status"]["description"], "page": page })
+        }
+        Err(_) => json!({ "name": name, "level": "unknown", "text": "Couldn't check", "page": page }),
+    }
+}
+
+async fn steam_status() -> Value {
+    let page = "https://steamstat.us";
+    let Ok(v) = get_json("https://crowbar.steamstat.us/gravity.json", None).await else {
+        return json!({ "name": "Steam", "level": "unknown", "text": "Couldn't check", "page": page });
+    };
+    // Each service is [id, status, text]; status is good / minor / major.
+    let services = v["services"].as_array().cloned().unwrap_or_default();
+    let watch = ["store", "community", "webapi", "cms"];
+    let mut level = "good";
+    let mut bad = Vec::new();
+    for s in services.iter().filter_map(|s| s.as_array()) {
+        let id = s.first().and_then(|x| x.as_str()).unwrap_or_default();
+        let st = s.get(1).and_then(|x| x.as_str()).unwrap_or("good");
+        if watch.contains(&id) && st != "good" {
+            bad.push(id.to_string());
+            if st == "major" { level = "major"; } else if level == "good" { level = "minor"; }
+        }
+    }
+    let text = if services.is_empty() { "Couldn't check".to_string() } else if bad.is_empty() { "All systems normal".into() } else { format!("Problems: {}", bad.join(", ")) };
+    json!({ "name": "Steam", "level": if services.is_empty() { "unknown" } else { level }, "text": text, "page": page })
+}
+
+pub async fn server_status() -> Value {
+    let (steam, epic, discord) = (
+        steam_status(),
+        statuspage("Epic Games", "https://status.epicgames.com/api/v2/status.json", "https://status.epicgames.com"),
+        statuspage("Discord", "https://discordstatus.com/api/v2/status.json", "https://discordstatus.com"),
+    );
+    let (a, b, c) = (steam.await, epic.await, discord.await);
+    Value::Array(vec![a, b, c])
 }
