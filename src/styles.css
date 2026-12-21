@@ -1,0 +1,37 @@
+* { box-sizing: border-box; margin: 0; }
+body { font-family: "Segoe UI", system-ui, sans-serif; background: #0f1115; color: #e6e8ee; }
+button { font: inherit; cursor: pointer; border: none; }
+
+.app { display: flex; height: 100vh; }
+.sidebar { width: 220px; background: #161920; padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; }
+.sidebar h1 { font-size: 18px; padding: 0 10px 16px; }
+.nav { display: flex; justify-content: space-between; padding: 9px 10px; border-radius: 8px; background: none; color: #aab0bd; text-align: left; }
+.nav:hover { background: #1f232c; color: #fff; }
+.nav.active { background: #2a3040; color: #fff; }
+.count { color: #6b7280; font-size: 13px; }
+.refresh { margin-top: auto; padding: 10px; border-radius: 8px; background: #2a3040; color: #fff; }
+.refresh:disabled { opacity: .6; cursor: default; }
+
+.main { flex: 1; overflow-y: auto; padding: 20px 24px; }
+.search { width: 100%; max-width: 420px; padding: 10px 14px; border-radius: 8px; border: 1px solid #2a3040; background: #161920; color: #fff; font-size: 14px; margin-bottom: 20px; outline: none; }
+.search:focus { border-color: #4f7cff; }
+.msg { color: #9aa1ad; margin-bottom: 16px; }
+.msg.error { color: #ff6b6b; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 18px; }
+.card { background: #161920; border-radius: 10px; overflow: hidden; transition: transform .12s; }
+.card:hover { transform: translateY(-3px); }
+.cover { position: relative; aspect-ratio: 2 / 3; background: linear-gradient(135deg, #2a3040, #1a1d25); display: grid; place-items: center; }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.initials { font-size: 32px; font-weight: 700; color: #4b5263; }
+.badge { position: absolute; left: 8px; top: 8px; z-index: 2; font-size: 11px; padding: 2px 7px; border-radius: 5px; color: #fff; }
+.badge.steam { background: #1b2838cc; }
+.badge.epic { background: #313131cc; }
+.fav { position: absolute; right: 6px; top: 4px; z-index: 2; background: none; color: #ffffff66; font-size: 20px; }
+.fav.on { color: #ffd54a; }
+.info { display: flex; align-items: center; gap: 8px; padding: 10px; }
+.name { flex: 1; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play { background: #4f7cff; color: #fff; padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+.play:hover { background: #3b66e6; }
+
+.toast { position: fixed; bottom: 20px; right: 20px; background: #2a3040; padding: 12px 18px; border-radius: 8px; }
