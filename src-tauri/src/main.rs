@@ -603,7 +603,11 @@ async fn check_update(app: AppHandle) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
     if res.status().as_u16() == 404 {
-        return Ok(Value::Null);
+        // Private repos look like "not found" to an unsigned-in request.
+        return Err("Can't reach the releases page. The GitHub repo may be private.".into());
+    }
+    if !res.status().is_success() {
+        return Err(format!("GitHub answered HTTP {}", res.status().as_u16()));
     }
     let rel: Value = res.json().await.map_err(|e| e.to_string())?;
     let tag = rel["tag_name"].as_str().unwrap_or_default().to_string();

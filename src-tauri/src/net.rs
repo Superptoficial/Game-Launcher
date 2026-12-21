@@ -205,7 +205,12 @@ pub async fn best_prices(ids: &[String]) -> Result<Vec<(String, Price)>, String>
 // ---------------- Free games (GamerPower) ----------------
 
 pub async fn free_games() -> Result<Value, String> {
-    let json = get_json("https://www.gamerpower.com/api/giveaways?platform=epic-games-store.steam.gog&type=game&sort-by=date", None).await?;
+    // Several platforms at once need the /filter endpoint; /giveaways only takes one.
+    let json = get_json("https://www.gamerpower.com/api/filter?platform=epic-games-store.steam.gog&type=game", None).await?;
+    if !json.is_array() {
+        // GamerPower answers with an object (status 201) when there are no giveaways.
+        return Ok(Value::Array(vec![]));
+    }
     let list: Vec<Value> = json
         .as_array()
         .cloned()
