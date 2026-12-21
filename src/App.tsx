@@ -26,7 +26,7 @@ export default function App() {
   const [sort, setSort] = useState<Sort>("name");
   const [size, setSize] = useState(() => Number(localStorage.getItem("cardSize")) || 160);
   const [favs, setFavs] = useState(() => loadSet("favorites"));
-  const [theme, setTheme] = useState(() => ["steam", "hydra"].includes(localStorage.getItem("theme") ?? "") ? localStorage.getItem("theme")! : "steam");
+  const [theme, setTheme] = useState(() => ["steam", "hydra", "epic", "xbox", "gog", "playnite"].includes(localStorage.getItem("theme") ?? "") ? localStorage.getItem("theme")! : "steam");
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem("theme", theme); } catch { /* ignore */ }; }, [theme]);
   const [selected, setSelected] = useState<Game | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -80,6 +80,10 @@ export default function App() {
           <select className="theme-picker" value={theme} onChange={(e) => setTheme(e.target.value)} title="Theme">
             <option value="steam">Steam</option>
             <option value="hydra">Hydra</option>
+            <option value="epic">Epic Games</option>
+            <option value="xbox">Xbox</option>
+            <option value="gog">GOG Galaxy</option>
+            <option value="playnite">Playnite</option>
           </select>
           <button className="refresh" onClick={refresh} disabled={loading} title="Rescan library">{loading ? "…" : "⟳"}</button>
         </div>

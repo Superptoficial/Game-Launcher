@@ -51,3 +51,199 @@
 [data-theme="hydra"] .shots img, [data-theme="hydra"] .header-img { border-radius: 8px; }
 [data-theme="hydra"] .shots img:hover { box-shadow: 0 0 0 1px #fff; }
 [data-theme="hydra"] .toast { background: #1c1c1c; border: 1px solid var(--line); border-radius: 8px; }
+
+/* Shared helper for "flat" themes: reset Steam-only flourishes */
+[data-theme="epic"] .cover::after, [data-theme="xbox"] .cover::after, [data-theme="gog"] .cover::after, [data-theme="playnite"] .cover::after { display: none; }
+[data-theme="epic"] .dot, [data-theme="xbox"] .dot, [data-theme="gog"] .dot { display: none; }
+
+/* =================== EPIC GAMES =================== */
+[data-theme="epic"] { --bg: #101014; --bg-dark: #101014; --line: rgba(255,255,255,.08); --text: #f5f5f5; --muted: #9a9aa2; --blue: #26bbff; --blue-hi: #26bbff; --green: #26bbff; --green-hi: #61cdff; }
+[data-theme="epic"] body { font-family: "Inter", "Segoe UI", sans-serif; background: #101014; }
+[data-theme="epic"] .sidebar { background: #101014; border-right: none; }
+[data-theme="epic"] .brand { text-transform: none; letter-spacing: 0; font-size: 16px; }
+[data-theme="epic"] .brand-mark { background: #fff; color: #101014; border-radius: 4px; clip-path: polygon(0 0, 100% 0, 100% 85%, 50% 100%, 0 85%); }
+[data-theme="epic"] .search, [data-theme="epic"] .tool select, [data-theme="epic"] .theme-picker { background: #202024; border: none; border-radius: 999px; color: #f5f5f5; padding-left: 14px; }
+[data-theme="epic"] .search:focus { background: #2a2a2e; box-shadow: 0 0 0 2px rgba(255,255,255,.2); }
+[data-theme="epic"] .nav-group { text-transform: none; letter-spacing: 0; font-size: 12px; }
+[data-theme="epic"] .nav { margin: 2px 10px; padding: 10px 12px; border-left: none; border-radius: 10px; color: #c4c4c9; font-size: 14px; }
+[data-theme="epic"] .nav:hover { background: #202024; }
+[data-theme="epic"] .nav.active { background: #2a2a2e; color: #fff; }
+[data-theme="epic"] .sidebar-foot { border-top: none; }
+[data-theme="epic"] .refresh { background: #202024; color: #fff; border-radius: 10px; }
+[data-theme="epic"] .refresh:hover { background: #2a2a2e; color: #fff; }
+[data-theme="epic"] .main { background: #18181c; border-top-left-radius: 16px; }
+[data-theme="epic"] .toolbar { border-bottom: none; }
+[data-theme="epic"] .toolbar h2 { text-transform: none; letter-spacing: 0; font-size: 24px; font-weight: 700; }
+[data-theme="epic"] .zoom { accent-color: #26bbff; }
+[data-theme="epic"] .grid { gap: 30px 20px; }
+[data-theme="epic"] .cover { border-radius: 12px; background: linear-gradient(160deg, #2e2e34, #1d1d22); box-shadow: none; }
+[data-theme="epic"] .card:hover .cover { transform: none; filter: brightness(1.15); box-shadow: none; }
+[data-theme="epic"] .initials { color: rgba(255,255,255,.3); }
+[data-theme="epic"] .badge { display: none; }
+[data-theme="epic"] .name { font-size: 14px; font-weight: 600; color: #fff; }
+[data-theme="epic"] .info::after { content: "Installed"; display: block; font-size: 12px; color: #9a9aa2; margin-top: 2px; }
+[data-theme="epic"] .fav.on { color: #fff; }
+[data-theme="epic"] .quick-play, [data-theme="epic"] .play { background: #26bbff; color: #101014; border-radius: 10px; text-transform: none; letter-spacing: 0; font-weight: 700; box-shadow: none; }
+[data-theme="epic"] .quick-play:hover, [data-theme="epic"] .play:hover { background: #61cdff; color: #101014; }
+[data-theme="epic"] .details { background: #18181c; }
+[data-theme="epic"] .hero { margin: 16px 16px 0; border-radius: 16px; background: linear-gradient(135deg, #2e2e34, #18181c); }
+[data-theme="epic"] .hero-fade { background: linear-gradient(90deg, rgba(16,16,20,.85) 0%, rgba(16,16,20,0) 60%); }
+[data-theme="epic"] .hero-title h2 { font-size: 40px; }
+[data-theme="epic"] .back { border-radius: 999px; }
+[data-theme="epic"] .actionbar { position: static; background: none; border: none; backdrop-filter: none; }
+[data-theme="epic"] .icon-btn { background: #2a2a2e; border-radius: 10px; }
+[data-theme="epic"] .icon-btn.on { color: #fff; background: #3a3a40; }
+[data-theme="epic"] .stat .meta { background: #26bbff; color: #101014; border-radius: 4px; }
+[data-theme="epic"] section h3, [data-theme="epic"] .panel h4 { text-transform: none; letter-spacing: 0; font-size: 18px; font-weight: 700; border: none; padding-bottom: 0; }
+[data-theme="epic"] .panel { background: none; border-radius: 0; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
+[data-theme="epic"] .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+[data-theme="epic"] .row:last-child { border-bottom: none; }
+[data-theme="epic"] .row span { text-transform: none; letter-spacing: 0; font-size: 14px; color: #9a9aa2; }
+[data-theme="epic"] .row b { color: #fff; }
+[data-theme="epic"] .tags span { background: #2a2a2e; color: #fff; border-radius: 6px; }
+[data-theme="epic"] .features li::before { color: #26bbff; }
+[data-theme="epic"] .shots img, [data-theme="epic"] .header-img { border-radius: 12px; }
+[data-theme="epic"] .shots img:hover { box-shadow: none; filter: brightness(1.15); }
+[data-theme="epic"] .toast { background: #2a2a2e; border-left: none; border-radius: 12px; }
+
+/* =================== XBOX =================== */
+[data-theme="xbox"] { --bg: #0e0e0e; --bg-dark: #171717; --line: #2b2b2b; --text: #f0f0f0; --muted: #a0a0a0; --blue: #9bf00b; --blue-hi: #107c10; --green: #107c10; --green-hi: #138a13; }
+[data-theme="xbox"] body { font-family: "Segoe UI Variable", "Segoe UI", sans-serif; background: #0e0e0e; }
+[data-theme="xbox"] .sidebar { background: #171717; border-right: 1px solid #000; }
+[data-theme="xbox"] .brand { text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 600; }
+[data-theme="xbox"] .brand-mark { background: #107c10; border-radius: 50%; }
+[data-theme="xbox"] .search, [data-theme="xbox"] .tool select, [data-theme="xbox"] .theme-picker { background: #2b2b2b; border: 1px solid #3a3a3a; border-bottom: 2px solid #8a8a8a; border-radius: 4px; color: #f0f0f0; }
+[data-theme="xbox"] .search:focus { border-bottom-color: #107c10; background: #1f1f1f; }
+[data-theme="xbox"] .nav-group { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; color: #a0a0a0; }
+[data-theme="xbox"] .nav { margin: 2px 8px; padding: 9px 12px; border-left: none; border-radius: 4px; color: #e0e0e0; font-size: 14px; position: relative; }
+[data-theme="xbox"] .nav:hover { background: #2b2b2b; }
+[data-theme="xbox"] .nav.active { background: #2b2b2b; color: #fff; }
+[data-theme="xbox"] .nav.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: #107c10; }
+[data-theme="xbox"] .refresh { background: #2b2b2b; color: #fff; border-radius: 4px; }
+[data-theme="xbox"] .refresh:hover { background: #107c10; color: #fff; }
+[data-theme="xbox"] .main { background: radial-gradient(ellipse at top left, rgba(16,124,16,.18), transparent 55%), #0e0e0e; }
+[data-theme="xbox"] .toolbar { border-bottom: none; }
+[data-theme="xbox"] .toolbar h2 { text-transform: none; letter-spacing: 0; font-size: 26px; font-weight: 600; }
+[data-theme="xbox"] .zoom { accent-color: #107c10; }
+[data-theme="xbox"] .cover { aspect-ratio: 1 / 1; border-radius: 4px; background: linear-gradient(135deg, #2b2b2b, #1a1a1a); box-shadow: none; outline: 3px solid transparent; outline-offset: 2px; transition: transform .15s, outline-color .15s; }
+[data-theme="xbox"] .card:hover .cover { transform: scale(1.05); box-shadow: 0 10px 24px rgba(0,0,0,.6); outline-color: #fff; }
+[data-theme="xbox"] .initials { color: rgba(255,255,255,.4); }
+[data-theme="xbox"] .badge { top: auto; bottom: 0; left: 0; right: 0; border-radius: 0; text-transform: none; background: linear-gradient(transparent, rgba(0,0,0,.8)); padding: 16px 8px 6px; }
+[data-theme="xbox"] .fav.on { color: #9bf00b; }
+[data-theme="xbox"] .quick-play { top: 8px; bottom: auto; left: auto; right: 34px; width: auto; padding: 5px 12px; }
+[data-theme="xbox"] .quick-play, [data-theme="xbox"] .play { background: #107c10; color: #fff; border-radius: 4px; text-transform: none; letter-spacing: 0; box-shadow: none; }
+[data-theme="xbox"] .quick-play:hover, [data-theme="xbox"] .play:hover { background: #138a13; }
+[data-theme="xbox"] .name { font-size: 14px; color: #f0f0f0; }
+[data-theme="xbox"] .card:hover .name { color: #9bf00b; }
+[data-theme="xbox"] .details { background: #0e0e0e; }
+[data-theme="xbox"] .hero { height: 380px; background: radial-gradient(ellipse at 70% 30%, #1d5a1d, #0e0e0e 70%); }
+[data-theme="xbox"] .hero-fade { background: linear-gradient(180deg, transparent 30%, #0e0e0e 100%), linear-gradient(90deg, rgba(14,14,14,.7), transparent 60%); }
+[data-theme="xbox"] .hero-title h2 { font-weight: 600; font-size: 46px; }
+[data-theme="xbox"] .back { border-radius: 4px; }
+[data-theme="xbox"] .actionbar { background: rgba(14,14,14,.9); border-bottom: 1px solid #2b2b2b; }
+[data-theme="xbox"] .play.big { padding: 12px 44px; }
+[data-theme="xbox"] .icon-btn { background: #2b2b2b; border-radius: 4px; }
+[data-theme="xbox"] .icon-btn:hover { background: #3a3a3a; }
+[data-theme="xbox"] .icon-btn.on { color: #9bf00b; }
+[data-theme="xbox"] .stat .meta { background: #107c10; border-radius: 2px; }
+[data-theme="xbox"] section h3, [data-theme="xbox"] .panel h4 { text-transform: none; letter-spacing: 0; font-size: 18px; font-weight: 600; border: none; padding-bottom: 0; }
+[data-theme="xbox"] .panel { background: #1f1f1f; border-radius: 6px; }
+[data-theme="xbox"] .row span { text-transform: none; letter-spacing: 0; font-size: 13px; color: #a0a0a0; }
+[data-theme="xbox"] .row b { color: #f0f0f0; }
+[data-theme="xbox"] .tags span { background: #2b2b2b; color: #f0f0f0; border-radius: 4px; }
+[data-theme="xbox"] .features li::before { color: #107c10; }
+[data-theme="xbox"] .shots img, [data-theme="xbox"] .header-img { border-radius: 4px; }
+[data-theme="xbox"] .shots img:hover { box-shadow: 0 0 0 3px #fff; }
+[data-theme="xbox"] .toast { background: #2b2b2b; border-left-color: #107c10; border-radius: 4px; }
+
+/* =================== GOG GALAXY =================== */
+[data-theme="gog"] { --bg: #1f1e23; --bg-dark: #29282e; --line: #39373f; --text: #e8e6ee; --muted: #9c98a8; --blue: #b38be6; --blue-hi: #8a4fd3; --green: linear-gradient(180deg, #9b5fe0, #7340b8); --green-hi: linear-gradient(180deg, #a971ea, #8150c6); }
+[data-theme="gog"] body { font-family: "Lato", "Segoe UI", sans-serif; background: #1f1e23; }
+[data-theme="gog"] .sidebar { background: #29282e; border-right: 1px solid #17161a; }
+[data-theme="gog"] .brand { letter-spacing: 1px; }
+[data-theme="gog"] .brand-mark { background: linear-gradient(135deg, #9b5fe0, #5c2b80); border-radius: 50%; }
+[data-theme="gog"] .search, [data-theme="gog"] .tool select, [data-theme="gog"] .theme-picker { background: #1f1e23; border: 1px solid #39373f; border-radius: 4px; color: #e8e6ee; }
+[data-theme="gog"] .search:focus { border-color: #8a4fd3; background: #1f1e23; }
+[data-theme="gog"] .nav { font-size: 13.5px; color: #c4c0cf; }
+[data-theme="gog"] .nav:hover { background: #33313a; }
+[data-theme="gog"] .nav.active { background: #3a3741; border-left-color: #8a4fd3; color: #fff; }
+[data-theme="gog"] .refresh { background: #3a3741; color: #e8e6ee; border-radius: 4px; }
+[data-theme="gog"] .refresh:hover { background: #8a4fd3; color: #fff; }
+[data-theme="gog"] .main { background: #1f1e23; }
+[data-theme="gog"] .toolbar { background: #29282e; margin: -18px -28px 22px; padding: 14px 28px; border-bottom: 1px solid #17161a; }
+[data-theme="gog"] .toolbar h2 { text-transform: none; letter-spacing: 0; font-size: 16px; }
+[data-theme="gog"] .zoom { accent-color: #8a4fd3; }
+[data-theme="gog"] .grid { gap: 20px 14px; }
+[data-theme="gog"] .cover { border-radius: 4px; background: linear-gradient(160deg, #3a3741, #25242a); box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+[data-theme="gog"] .card:hover .cover { transform: translateY(-2px); box-shadow: 0 0 0 2px #8a4fd3, 0 8px 18px rgba(0,0,0,.6); }
+[data-theme="gog"] .initials { color: rgba(179,139,230,.5); }
+[data-theme="gog"] .badge { top: auto; bottom: 8px; left: 8px; border-radius: 3px; background: rgba(31,30,35,.85); text-transform: none; }
+[data-theme="gog"] .badge.steam::before { content: "◆ "; color: #66c0f4; }
+[data-theme="gog"] .badge.epic::before { content: "◆ "; color: #fff; }
+[data-theme="gog"] .fav.on { color: #b38be6; }
+[data-theme="gog"] .quick-play { bottom: auto; top: 50%; left: 50%; right: auto; width: 90px; margin-left: -45px; margin-top: -16px; }
+[data-theme="gog"] .quick-play, [data-theme="gog"] .play { background: var(--green); color: #fff; border-radius: 4px; text-transform: none; letter-spacing: .3px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+[data-theme="gog"] .name { color: #e8e6ee; }
+[data-theme="gog"] .details { background: #1f1e23; }
+[data-theme="gog"] .hero { height: 300px; background: linear-gradient(135deg, #3d2a5c, #1f1e23 70%); }
+[data-theme="gog"] .hero-fade { background: linear-gradient(180deg, rgba(31,30,35,.2) 30%, #1f1e23 100%); }
+[data-theme="gog"] .back { border-radius: 4px; }
+[data-theme="gog"] .actionbar { background: #29282e; border-bottom: 1px solid #17161a; }
+[data-theme="gog"] .icon-btn { background: #3a3741; border-radius: 4px; }
+[data-theme="gog"] .icon-btn.on { color: #b38be6; }
+[data-theme="gog"] .stat .meta { background: #8a4fd3; border-radius: 3px; }
+[data-theme="gog"] section h3, [data-theme="gog"] .panel h4 { text-transform: none; letter-spacing: .3px; font-size: 14px; color: #b38be6; border-image: none; border-bottom: 1px solid #39373f; }
+[data-theme="gog"] .panel { background: #29282e; border: 1px solid #39373f; border-radius: 4px; }
+[data-theme="gog"] .row span { text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+[data-theme="gog"] .row b { color: #e8e6ee; }
+[data-theme="gog"] .tags span { background: #3a3741; color: #e8e6ee; border-radius: 3px; }
+[data-theme="gog"] .features li::before { color: #b38be6; }
+[data-theme="gog"] .shots img:hover { box-shadow: 0 0 0 2px #8a4fd3; }
+[data-theme="gog"] .toast { background: #29282e; border-left-color: #8a4fd3; }
+
+/* =================== PLAYNITE =================== */
+[data-theme="playnite"] { --bg: #1e2126; --bg-dark: #16181c; --line: #2c3037; --text: #dfe3e8; --muted: #8b939e; --blue: #3fa9f5; --blue-hi: #3fa9f5; --green: #3fa9f5; --green-hi: #62baf7; }
+[data-theme="playnite"] body { font-family: "Segoe UI", sans-serif; background: #1e2126; }
+[data-theme="playnite"] .sidebar { width: 210px; background: #16181c; border-right: 1px solid #0d0e10; padding-top: 10px; }
+[data-theme="playnite"] .brand { font-size: 12px; letter-spacing: 3px; padding-bottom: 10px; }
+[data-theme="playnite"] .brand-mark { background: #3fa9f5; border-radius: 0; width: 20px; height: 20px; font-size: 9px; }
+[data-theme="playnite"] .search, [data-theme="playnite"] .tool select, [data-theme="playnite"] .theme-picker { background: #23262c; border: 1px solid #2c3037; border-radius: 0; color: #dfe3e8; }
+[data-theme="playnite"] .search:focus { border-color: #3fa9f5; background: #23262c; }
+[data-theme="playnite"] .nav { padding: 5px 14px; font-size: 13px; border-left-width: 2px; }
+[data-theme="playnite"] .nav.active { background: #2a2e35; border-left-color: #3fa9f5; }
+[data-theme="playnite"] .dot { border-radius: 0; width: 6px; height: 6px; }
+[data-theme="playnite"] .refresh { border-radius: 0; background: #2a2e35; color: #3fa9f5; }
+[data-theme="playnite"] .refresh:hover { background: #3fa9f5; color: #fff; }
+[data-theme="playnite"] .main { background: #1e2126; }
+[data-theme="playnite"] .library { padding: 12px 16px 30px; }
+[data-theme="playnite"] .toolbar { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #2c3037; }
+[data-theme="playnite"] .toolbar h2 { font-size: 12px; letter-spacing: 2px; }
+[data-theme="playnite"] .zoom { accent-color: #3fa9f5; }
+[data-theme="playnite"] .grid { gap: 8px; }
+[data-theme="playnite"] .card { position: relative; }
+[data-theme="playnite"] .cover { border-radius: 0; background: linear-gradient(160deg, #2f343c, #22262c); box-shadow: none; }
+[data-theme="playnite"] .card:hover .cover { transform: none; box-shadow: inset 0 0 0 2px #3fa9f5; }
+[data-theme="playnite"] .initials { color: rgba(63,169,245,.45); font-size: 13px; }
+[data-theme="playnite"] .badge { border-radius: 0; font-size: 9px; }
+[data-theme="playnite"] .info { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 18px 8px 6px; background: linear-gradient(transparent, rgba(0,0,0,.85)); pointer-events: none; transition: opacity .15s; }
+[data-theme="playnite"] .card:hover .info { opacity: 0; }
+[data-theme="playnite"] .name { font-size: 12px; color: #fff; }
+[data-theme="playnite"] .quick-play, [data-theme="playnite"] .play { border-radius: 0; color: #fff; box-shadow: none; }
+[data-theme="playnite"] .quick-play { left: 0; right: 0; bottom: 0; padding: 8px 0; }
+[data-theme="playnite"] .details { background: #1e2126; }
+[data-theme="playnite"] .hero { height: 260px; background: linear-gradient(135deg, #2f343c, #1e2126); }
+[data-theme="playnite"] .hero-fade { background: linear-gradient(180deg, transparent 30%, #1e2126); }
+[data-theme="playnite"] .hero-title h2 { font-size: 34px; }
+[data-theme="playnite"] .back, [data-theme="playnite"] .icon-btn { border-radius: 0; }
+[data-theme="playnite"] .actionbar { padding: 10px 24px; background: #16181c; }
+[data-theme="playnite"] .play.big { padding: 9px 28px; font-size: 14px; }
+[data-theme="playnite"] .icon-btn { background: #2a2e35; width: 32px; height: 32px; font-size: 14px; }
+[data-theme="playnite"] .stat .meta { background: #3fa9f5; border-radius: 0; }
+[data-theme="playnite"] .details-body { padding: 18px 24px 40px; gap: 20px; grid-template-columns: minmax(0,1fr) 260px; }
+[data-theme="playnite"] section h3, [data-theme="playnite"] .panel h4 { color: #3fa9f5; font-size: 11px; border-image: none; border-bottom: 1px solid #2c3037; }
+[data-theme="playnite"] .panel { background: #23262c; border-radius: 0; padding: 10px 12px; }
+[data-theme="playnite"] .row { padding: 3px 0; }
+[data-theme="playnite"] .row b { color: #dfe3e8; }
+[data-theme="playnite"] .tags span { border-radius: 0; background: #2a2e35; color: #dfe3e8; }
+[data-theme="playnite"] .shots img, [data-theme="playnite"] .header-img { border-radius: 0; }
+[data-theme="playnite"] .toast { border-radius: 0; background: #2a2e35; border-left-color: #3fa9f5; }
