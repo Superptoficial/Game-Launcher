@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Game } from "./App";
+import { Game, STORE_NAMES, formatAgo, formatPlaytime, formatSize, plainText } from "./types";
 
 type SteamData = {
   short_description?: string;
@@ -14,45 +14,50 @@ type SteamData = {
   screenshots?: { id: number; path_thumbnail: string; path_full: string }[];
   header_image?: string;
   pc_requirements?: { minimum?: string; recommended?: string } | [];
-  website?: string | null;
 };
+type StoreInfo = { app_id: string; matched: boolean; data: SteamData };
+type News = { title: string; url: string; date: number; contents: string; feed: string };
+type Achievement = { name: string; description?: string; icon: string; achieved: boolean; unlocked: number | null };
 
-const cache = new Map<string, SteamData>();
+const infoCache = new Map<string, StoreInfo | string>();
+const newsCache = new Map<string, News[]>();
 
-// Steam returns HTML; we only show its plain text.
-const text = (html?: string) => {
-  if (!html) return "";
-  const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|li|h\d)>/gi, "\n"), "text/html");
-  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
-};
-
-export const formatSize = (b?: number | null) => {
-  if (!b) return "—";
-  const gb = b / 1024 ** 3;
-  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(b / 1024 ** 2).toFixed(0)} MB`;
-};
-
-const hero = (g: Game) => (g.store === "steam" ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.id}/library_hero.jpg` : null);
-const logo = (g: Game) => (g.store === "steam" ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.id}/logo.png` : null);
-
-export default function GameDetails({ game, onBack, onPlay, fav, onFav }: {
-  game: Game; onBack: () => void; onPlay: () => void; fav: boolean; onFav: () => void;
+export default function GameDetails({ game, running, onBack, onPlay, fav, onFav, onArt, onMenu, toast }: {
+  game: Game; running: boolean; onBack: () => void; onPlay: () => void; fav: boolean; onFav: () => void;
+  onArt: () => void; onMenu: (x: number, y: number) => void; toast: (m: string) => void;
 }) {
-  const [data, setData] = useState<SteamData | null>(cache.get(game.id) ?? null);
-  const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<StoreInfo | null>(null);
+  const [infoErr, setInfoErr] = useState<string | null>(null);
+  const [news, setNews] = useState<News[] | null>(null);
+  const [ach, setAch] = useState<Achievement[] | null>(null);
+  const [achErr, setAchErr] = useState<string | null>(null);
+  const [allAch, setAllAch] = useState(false);
   const [shot, setShot] = useState<string | null>(null);
   const [logoOk, setLogoOk] = useState(true);
   const [heroOk, setHeroOk] = useState(true);
 
   useEffect(() => {
-    setErr(null); setLogoOk(true); setHeroOk(true);
-    if (game.store !== "steam") { setData(null); return; }
-    if (cache.has(game.id)) { setData(cache.get(game.id)!); return; }
-    setData(null);
-    invoke<SteamData>("steam_details", { appId: game.id })
-      .then((d) => { cache.set(game.id, d); setData(d); })
-      .catch((e) => setErr(String(e)));
-  }, [game]);
+    let live = true;
+    setInfo(null); setInfoErr(null); setNews(null); setAch(null); setAchErr(null); setAllAch(false);
+    setLogoOk(true); setHeroOk(true);
+    const cached = infoCache.get(game.key);
+    const load = cached ? Promise.resolve(cached) : invoke<StoreInfo>("store_info", { key: game.key }).catch((e) => String(e));
+    load.then((r) => {
+      infoCache.set(game.key, r);
+      if (!live) return;
+      if (typeof r === "string") { setInfoErr(r); return; }
+      setInfo(r);
+      const n = newsCache.get(r.app_id);
+      (n ? Promise.resolve(n) : invoke<News[]>("steam_news", { appId: r.app_id })).then((list) => { newsCache.set(r.app_id, list); if (live) setNews(list); }).catch(() => live && setNews([]));
+      if (game.store === "steam") {
+        invoke<Achievement[]>("achievements", { appId: r.app_id }).then((a) => live && setAch(a)).catch((e) => live && setAchErr(String(e)));
+      }
+    });
+    return () => { live = false; };
+  }, [game.key, game.store]);
+
+  useEffect(() => { setLogoOk(true); }, [game.logo]);
+  useEffect(() => { setHeroOk(true); }, [game.hero]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && (shot ? setShot(null) : onBack());
@@ -60,53 +65,90 @@ export default function GameDetails({ game, onBack, onPlay, fav, onFav }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [shot, onBack]);
 
+  const data = info?.data;
   const req = data?.pc_requirements && !Array.isArray(data.pc_requirements) ? data.pc_requirements : null;
   const rows: [string, string | undefined][] = [
     ["Developer", data?.developers?.join(", ")],
     ["Publisher", data?.publishers?.join(", ")],
     ["Release date", data?.release_date?.date],
-    ["Size on disk", formatSize(game.size_bytes)],
+    ["Store", STORE_NAMES[game.store]],
+    ["Size on disk", game.size_bytes ? formatSize(game.size_bytes) : undefined],
     ["Version", game.version ?? undefined],
   ];
+  const got = ach?.filter((a) => a.achieved).length ?? 0;
+  const achShown = ach ? [...ach].sort((a, b) => Number(b.achieved) - Number(a.achieved) || (b.unlocked ?? 0) - (a.unlocked ?? 0)).slice(0, allAch ? undefined : 24) : [];
 
   return (
     <div className="details">
       <div className={`hero ${game.store}`}>
-        {hero(game) && heroOk && <img className="hero-img" src={hero(game)!} alt="" onError={() => setHeroOk(false)} />}
+        {game.hero && heroOk && <img className="hero-img" src={game.hero} alt="" onError={() => setHeroOk(false)} />}
         <div className="hero-fade" />
         <button className="back" onClick={onBack}>‹ Library</button>
         <div className="hero-title">
-          {logo(game) && logoOk
-            ? <img className="hero-logo" src={logo(game)!} alt={game.name} onError={() => setLogoOk(false)} />
+          {game.logo && logoOk
+            ? <img className="hero-logo" src={game.logo} alt={game.name} onError={() => setLogoOk(false)} />
             : <h2>{game.name}</h2>}
         </div>
       </div>
 
       <div className="actionbar">
-        <button className="play big" onClick={onPlay}>▶ Play</button>
-        <div className="stat"><span>Store</span><b>{game.store === "steam" ? "Steam" : "Epic Games"}</b></div>
-        <div className="stat"><span>Size</span><b>{formatSize(game.size_bytes)}</b></div>
+        <button className={running ? "play big is-running" : "play big"} onClick={onPlay}>{running ? "● Running" : "▶ Play"}</button>
+        <div className="stat"><span>Time played</span><b>{formatPlaytime(game.playtime_secs)}</b></div>
+        <div className="stat"><span>Last played</span><b>{formatAgo(game.last_played)}</b></div>
+        {ach && ach.length > 0 && <div className="stat"><span>Achievements</span><b>{got} / {ach.length}</b></div>}
         {data?.metacritic && <div className="stat"><span>Metacritic</span><b className="meta">{data.metacritic.score}</b></div>}
         <div className="spacer" />
         <button className={fav ? "icon-btn on" : "icon-btn"} onClick={onFav} title="Favorite">★</button>
-        {game.install_path && <button className="icon-btn" title="Browse local files" onClick={() => invoke("open_folder", { path: game.install_path })}>📁</button>}
-        {game.store === "steam" && <button className="icon-btn" title="Store page" onClick={() => invoke("open_store_page", { appId: game.id })}>🛒</button>}
+        <button className="icon-btn" title="Change artwork" onClick={onArt}>🖼</button>
+        {game.install_path && <button className="icon-btn" title="Browse local files" onClick={() => invoke("open_folder", { path: game.install_path }).catch((e) => toast(String(e)))}>📁</button>}
+        {info && <button className="icon-btn" title="Steam store page" onClick={() => invoke("open_store_page", { appId: info.app_id })}>🛒</button>}
+        <button className="icon-btn" title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(r.left, r.bottom + 4); }}>⋯</button>
       </div>
 
       <div className="details-body">
         <div className="col-main">
-          {game.store === "steam" && !data && !err && <p className="msg">Loading store info…</p>}
-          {err && <p className="msg">Couldn't load store info ({err}).</p>}
-          {game.store === "epic" && <p className="msg">Store details are only available for Steam games right now.</p>}
+          {!info && !infoErr && <p className="msg">Loading store info…</p>}
+          {infoErr && <p className="msg">No store info found for this game.</p>}
+          {info?.matched && <p className="note">Info from this game's Steam store page.</p>}
 
-          {data?.short_description && <p className="lead">{text(data.short_description)}</p>}
+          {data?.short_description && <p className="lead">{plainText(data.short_description)}</p>}
+
+          {ach && ach.length > 0 && (
+            <section>
+              <h3>Achievements <span className="h-count">{got} of {ach.length} · {Math.round((got / ach.length) * 100)}%</span></h3>
+              <div className="progress"><div style={{ width: `${(got / ach.length) * 100}%` }} /></div>
+              <div className="ach-grid">
+                {achShown.map((a) => (
+                  <div key={a.name} className={a.achieved ? "ach got" : "ach"} title={`${a.name}${a.description ? ` — ${a.description}` : ""}${a.unlocked ? `\nUnlocked ${new Date(a.unlocked * 1000).toLocaleDateString()}` : ""}`}>
+                    <img src={a.icon} alt="" />
+                  </div>
+                ))}
+              </div>
+              {ach.length > 24 && <button className="link-btn" onClick={() => setAllAch(!allAch)}>{allAch ? "Show less" : `Show all ${ach.length}`}</button>}
+            </section>
+          )}
+          {achErr === "no_key" && <p className="note">Add a Steam Web API key in Settings to see your achievements.</p>}
+          {achErr && achErr !== "no_key" && <p className="note">Achievements: {achErr}</p>}
 
           {!!data?.screenshots?.length && (
             <section>
               <h3>Screenshots</h3>
               <div className="shots">
-                {data.screenshots.slice(0, 8).map((s) => (
-                  <img key={s.id} src={s.path_thumbnail} alt="" onClick={() => setShot(s.path_full)} />
+                {data.screenshots.slice(0, 8).map((s) => <img key={s.id} src={s.path_thumbnail} alt="" onClick={() => setShot(s.path_full)} />)}
+              </div>
+            </section>
+          )}
+
+          {!!news?.length && (
+            <section>
+              <h3>News & updates</h3>
+              <div className="news">
+                {news.map((n) => (
+                  <div key={n.url} className="news-item" onClick={() => invoke("open_url", { url: n.url }).catch((e) => toast(String(e)))}>
+                    <div className="news-meta">{n.feed} · {new Date(n.date * 1000).toLocaleDateString()}</div>
+                    <b>{n.title}</b>
+                    <p>{plainText(n.contents).slice(0, 220)}</p>
+                  </div>
                 ))}
               </div>
             </section>
@@ -115,7 +157,7 @@ export default function GameDetails({ game, onBack, onPlay, fav, onFav }: {
           {data?.about_the_game && (
             <section>
               <h3>About this game</h3>
-              <p className="about">{text(data.about_the_game)}</p>
+              <p className="about">{plainText(data.about_the_game)}</p>
             </section>
           )}
 
@@ -123,8 +165,8 @@ export default function GameDetails({ game, onBack, onPlay, fav, onFav }: {
             <section>
               <h3>System requirements</h3>
               <div className="reqs">
-                <p>{text(req.minimum)}</p>
-                {req.recommended && <p>{text(req.recommended)}</p>}
+                <p>{plainText(req.minimum)}</p>
+                {req.recommended && <p>{plainText(req.recommended)}</p>}
               </div>
             </section>
           )}
@@ -133,9 +175,7 @@ export default function GameDetails({ game, onBack, onPlay, fav, onFav }: {
         <aside className="col-side">
           {data?.header_image && <img className="header-img" src={data.header_image} alt="" />}
           <div className="panel">
-            {rows.filter(([, v]) => v).map(([k, v]) => (
-              <div className="row" key={k}><span>{k}</span><b>{v}</b></div>
-            ))}
+            {rows.filter(([, v]) => v).map(([k, v]) => <div className="row" key={k}><span>{k}</span><b>{v}</b></div>)}
           </div>
           {!!data?.genres?.length && (
             <div className="panel">

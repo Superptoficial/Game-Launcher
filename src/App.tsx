@@ -1,134 +1,341 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import GameDetails, { formatSize } from "./GameDetails";
+import GameDetails from "./GameDetails";
+import ArtPicker from "./ArtPicker";
+import Storage from "./Storage";
+import Wishlist from "./Wishlist";
+import SettingsView from "./Settings";
+import BigPicture from "./BigPicture";
+import { Ask, Confirm, ContextMenu, MenuItem } from "./ui";
+import { Collection, Game, STORE_NAMES, STORE_SHORT, formatPlaytime, formatSize, loadJSON, saveJSON } from "./types";
 
-type Store = "steam" | "epic";
-export type Game = {
-  id: string; name: string; store: Store; launch_url: string; cover: string | null;
-  install_path: string | null; size_bytes: number | null; version: string | null;
-};
-type Filter = "all" | "favorites" | Store;
-type Sort = "name" | "size";
+type View = "library" | "details" | "storage" | "wishlist" | "settings";
+type Sort = "name" | "size" | "playtime" | "recent";
+type Dialog =
+  | { kind: "newCollection"; addKey?: string }
+  | { kind: "renameCollection"; id: string }
+  | { kind: "renameGame"; game: Game }
+  | { kind: "removeGame"; game: Game }
+  | { kind: "deleteCollection"; id: string };
 
-const loadSet = (k: string) => {
-  try { return new Set<string>(JSON.parse(localStorage.getItem(k) ?? "[]")); } catch { return new Set<string>(); }
-};
-const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
-const key = (g: Game) => `${g.store}:${g.id}`;
-const LABELS: Record<Filter, string> = { all: "All games", favorites: "Favorites", steam: "Steam", epic: "Epic Games" };
+const FILTER_LABEL: Record<string, string> = { all: "All games", favorites: "Favorites", recent: "Recently played", hidden: "Hidden" };
+const THEMES = ["steam", "hydra", "epic", "xbox", "gog", "playnite"];
+const arr = (v: unknown): string[] => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("name");
-  const [size, setSize] = useState(() => Number(localStorage.getItem("cardSize")) || 160);
-  const [favs, setFavs] = useState(() => loadSet("favorites"));
-  const [theme, setTheme] = useState(() => ["steam", "hydra", "epic", "xbox", "gog", "playnite"].includes(localStorage.getItem("theme") ?? "") ? localStorage.getItem("theme")! : "steam");
-  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem("theme", theme); } catch { /* ignore */ }; }, [theme]);
-  const [selected, setSelected] = useState<Game | null>(null);
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState<Sort>(() => loadJSON("sort", "name"));
+  const [size, setSize] = useState<number>(() => loadJSON("cardSize", 160));
+  // Earlier versions saved favorites as "steam:123" keys too, so they carry over.
+  const [favs, setFavs] = useState<string[]>(() => arr(loadJSON("favorites", [])));
+  const [hidden, setHidden] = useState<string[]>(() => arr(loadJSON("hidden", [])));
+  const [collections, setCollections] = useState<Collection[]>(() => loadJSON("collections", []));
+  const [theme, setTheme] = useState<string>(() => {
+    const raw = localStorage.getItem("theme") ?? "";
+    const t = raw.replace(/"/g, "");
+    return THEMES.includes(t) ? t : "steam";
+  });
+  const [view, setView] = useState<View>("library");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [running, setRunning] = useState<string[]>([]);
   const [status, setStatus] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
+  const [colMenu, setColMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [artFor, setArtFor] = useState<Game | null>(null);
+  const [bigPicture, setBigPicture] = useState(false);
+  const toastTimer = useRef<number>();
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [view, selected, filter]);
 
-  const refresh = async () => {
+  const toast = useCallback((msg: string) => {
+    setStatus(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setStatus(null), 3500);
+  }, []);
+
+  useEffect(() => { document.documentElement.dataset.theme = theme; saveJSON("theme", theme); }, [theme]);
+  useEffect(() => saveJSON("favorites", favs), [favs]);
+  useEffect(() => saveJSON("hidden", hidden), [hidden]);
+  useEffect(() => saveJSON("collections", collections), [collections]);
+  useEffect(() => saveJSON("sort", sort), [sort]);
+  useEffect(() => { if (games.length) invoke("set_tray_favorites", { keys: favs }).catch(() => {}); }, [favs, games.length]);
+
+  const refresh = useCallback(async () => {
     setLoading(true); setError(null);
     try { setGames(await invoke<Game[]>("get_games")); }
     catch (e) { setError(String(e)); }
     finally { setLoading(false); }
-  };
-  useEffect(() => { refresh(); }, []);
+  }, []);
+  useEffect(() => { refresh(); }, [refresh]);
 
-  const toggleFav = (g: Game) => {
-    const next = new Set(favs);
-    next.has(key(g)) ? next.delete(key(g)) : next.add(key(g));
-    setFavs(next); save("favorites", [...next]);
-  };
+  // Fill in missing artwork from SteamGridDB (once per game) when a key is set.
+  const artRun = useRef(0);
+  const fillArt = useCallback(async (list: Game[]) => {
+    const run = ++artRun.current;
+    const tried: string[] = loadJSON("artTried", []);
+    for (const g of list.filter((x) => !x.cover && !tried.includes(x.key))) {
+      if (run !== artRun.current) return;
+      try {
+        const art = await invoke<{ cover: string | null; hero: string | null; logo: string | null }>("auto_art", { key: g.key });
+        setGames((l) => l.map((x) => x.key === g.key ? { ...x, cover: art.cover ?? x.cover, hero: art.hero ?? x.hero, logo: art.logo ?? x.logo } : x));
+      } catch (e) {
+        if (String(e) === "no_key") return;
+      }
+      tried.push(g.key);
+      saveJSON("artTried", tried);
+    }
+  }, []);
+  useEffect(() => { if (!loading && games.length) fillArt(games); }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Running games; when one closes, reload to pick up the new playtime.
+  const prevRunning = useRef<string[]>([]);
+  useEffect(() => {
+    const t = window.setInterval(async () => {
+      try {
+        const r = await invoke<string[]>("get_running");
+        if (prevRunning.current.some((k) => !r.includes(k))) refresh();
+        prevRunning.current = r;
+        setRunning(r);
+      } catch { /* ignore */ }
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [refresh]);
+
+  const isFav = (g: Game) => favs.includes(g.key);
+  const toggleFav = (g: Game) => setFavs((f) => f.includes(g.key) ? f.filter((k) => k !== g.key) : [...f, g.key]);
+  const toggleHidden = (g: Game) => setHidden((h) => h.includes(g.key) ? h.filter((k) => k !== g.key) : [...h, g.key]);
+  const toggleInCollection = (id: string, key: string) =>
+    setCollections((cs) => cs.map((c) => c.id !== id ? c : { ...c, keys: c.keys.includes(key) ? c.keys.filter((k) => k !== key) : [...c.keys, key] }));
 
   const play = async (g: Game) => {
-    try { await invoke("launch_game", { url: g.launch_url }); setStatus(`Launching ${g.name}…`); }
-    catch (e) { setStatus(`Couldn't launch ${g.name}: ${e}`); }
-    setTimeout(() => setStatus(null), 3000);
+    try {
+      await invoke("launch_game", { key: g.key });
+      toast(`Launching ${g.name}…`);
+      setGames((list) => list.map((x) => x.key === g.key ? { ...x, last_played: Date.now() / 1000 } : x));
+    } catch (e) { toast(`Couldn't launch ${g.name}: ${e}`); }
   };
+
+  const open = (g: Game) => { setSelected(g.key); setView("details"); };
+  const selectedGame = games.find((g) => g.key === selected) ?? null;
+
+  const addGame = async () => {
+    try {
+      const g = await invoke<Game | null>("add_custom_game");
+      if (g) { setGames((l) => [...l, g]); toast(`Added ${g.name}`); fillArt([g]); }
+    } catch (e) { toast(String(e)); }
+  };
+
+  const random = () => {
+    const pool = games.filter((g) => !hidden.includes(g.key));
+    if (!pool.length) return;
+    const g = pool[Math.floor(Math.random() * pool.length)];
+    open(g);
+    toast(`🎲 How about ${g.name}?`);
+  };
+
+  const visible = useMemo(() => games.filter((g) => !hidden.includes(g.key)), [games, hidden]);
+  const inFilter = useCallback((g: Game, f: string) => {
+    if (f === "hidden") return hidden.includes(g.key);
+    if (hidden.includes(g.key)) return false;
+    if (f === "all") return true;
+    if (f === "favorites") return favs.includes(g.key);
+    if (f === "recent") return !!g.last_played;
+    if (f.startsWith("store:")) return g.store === f.slice(6);
+    if (f.startsWith("col:")) return !!collections.find((c) => c.id === f.slice(4))?.keys.includes(g.key);
+    return true;
+  }, [hidden, favs, collections]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return games
-      .filter((g) => (filter === "all" || (filter === "favorites" ? favs.has(key(g)) : g.store === filter)) && (!q || g.name.toLowerCase().includes(q)))
-      .sort((a, b) => sort === "size" ? (b.size_bytes ?? 0) - (a.size_bytes ?? 0) : a.name.localeCompare(b.name));
-  }, [games, query, filter, favs, sort]);
+    const list = games.filter((g) => inFilter(g, filter) && (!q || g.name.toLowerCase().includes(q)));
+    const s = filter === "recent" ? "recent" : sort;
+    return list.sort((a, b) =>
+      s === "size" ? (b.size_bytes ?? 0) - (a.size_bytes ?? 0)
+      : s === "playtime" ? b.playtime_secs - a.playtime_secs
+      : s === "recent" ? (b.last_played ?? 0) - (a.last_played ?? 0)
+      : a.name.localeCompare(b.name));
+  }, [games, query, filter, sort, inFilter]);
 
-  const count = (f: Filter) =>
-    f === "all" ? games.length : f === "favorites" ? games.filter((g) => favs.has(key(g))).length : games.filter((g) => g.store === f).length;
-  const totalSize = games.reduce((s, g) => s + (g.size_bytes ?? 0), 0);
+  const recent = useMemo(() => visible.filter((g) => g.last_played).sort((a, b) => (b.last_played ?? 0) - (a.last_played ?? 0)).slice(0, 5), [visible]);
+  const stores = useMemo(() => Object.keys(STORE_NAMES).filter((s) => games.some((g) => g.store === s)), [games]);
+  const count = (f: string) => games.filter((g) => inFilter(g, f)).length;
+  const totalSize = visible.reduce((s, g) => s + (g.size_bytes ?? 0), 0);
+
+  const go = (f: string) => { setFilter(f); setView("library"); };
+  const filterLabel = filter.startsWith("store:") ? STORE_NAMES[filter.slice(6)]
+    : filter.startsWith("col:") ? collections.find((c) => c.id === filter.slice(4))?.name ?? "Collection"
+    : FILTER_LABEL[filter];
+
+  const menuItems = (g: Game): MenuItem[] => [
+    { label: running.includes(g.key) ? "Running" : "Play", onClick: () => play(g) },
+    { label: "Game details", onClick: () => open(g) },
+    "sep",
+    { label: "Favorite", checked: isFav(g), onClick: () => toggleFav(g) },
+    { label: "Add to collection", sub: [
+      ...collections.map((c) => ({ label: c.name, checked: c.keys.includes(g.key), onClick: () => toggleInCollection(c.id, g.key) })),
+      ...(collections.length ? ["sep" as const] : []),
+      { label: "New collection…", onClick: () => setDialog({ kind: "newCollection", addKey: g.key }) },
+    ] },
+    { label: hidden.includes(g.key) ? "Unhide" : "Hide from library", onClick: () => toggleHidden(g) },
+    "sep",
+    { label: "Change artwork…", onClick: () => setArtFor(g) },
+    ...(g.install_path ? [{ label: "Open install folder", onClick: () => { invoke("open_folder", { path: g.install_path }).catch((e) => toast(String(e))); } }] : []),
+    ...(g.custom ? ["sep" as const, { label: "Rename…", onClick: () => setDialog({ kind: "renameGame", game: g }) }, { label: "Remove from library", danger: true, onClick: () => setDialog({ kind: "removeGame", game: g }) }] : []),
+  ];
+
+  const card = (g: Game) => (
+    <div key={g.key} className="card" onClick={() => open(g)} onDoubleClick={() => play(g)}
+      onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, game: g }); }}>
+      <div className="cover">
+        {g.cover && <img src={g.cover} alt="" loading="lazy" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />}
+        <span className="initials">{g.name}</span>
+        <span className={`badge ${g.store}`}>{STORE_SHORT[g.store] ?? g.store}</span>
+        {running.includes(g.key) && <span className="running-badge">● Running</span>}
+        <button className={isFav(g) ? "fav on" : "fav"} onClick={(e) => { e.stopPropagation(); toggleFav(g); }} title="Favorite">★</button>
+        <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }} title="Play">▶ Play</button>
+      </div>
+      <div className="info">
+        <span className="name" title={g.name}>{g.name}</span>
+        <span className="sub">{g.playtime_secs ? formatPlaytime(g.playtime_secs) : STORE_NAMES[g.store]}</span>
+      </div>
+    </div>
+  );
+
+  const navBtn = (f: string, label: string, n: number, dot?: string) => (
+    <button key={f} className={filter === f && view === "library" ? "nav active" : "nav"} onClick={() => go(f)}>
+      <span className={`dot ${dot ?? f}`} />
+      <span className="nav-label">{label}</span>
+      <span className="count">{n}</span>
+    </button>
+  );
+  const toolBtn = (v: View, label: string, icon: string) => (
+    <button key={v} className={view === v ? "nav active" : "nav"} onClick={() => setView(v)}>
+      <span className="nav-icon">{icon}</span>
+      <span className="nav-label">{label}</span>
+    </button>
+  );
 
   return (
     <div className="app">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">▶</span>Game Launcher</div>
-        <input className="search" placeholder="Search" value={query} onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
-        <div className="nav-group">Library</div>
-        {(["all", "favorites", "steam", "epic"] as Filter[]).map((f) => (
-          <button key={f} className={filter === f && !selected ? "nav active" : "nav"} onClick={() => { setFilter(f); setSelected(null); }}>
-            <span className={`dot ${f}`} />
-            <span className="nav-label">{LABELS[f]}</span>
-            <span className="count">{count(f)}</span>
-          </button>
-        ))}
+        <input className="search" placeholder="Search" value={query} onChange={(e) => { setQuery(e.target.value); setView("library"); }} />
+        <div className="side-scroll">
+          <div className="nav-group">Library</div>
+          {["all", "favorites", "recent"].map((f) => navBtn(f, FILTER_LABEL[f], count(f)))}
+          {stores.length > 1 && <>
+            <div className="nav-group">Stores</div>
+            {stores.map((s) => navBtn(`store:${s}`, STORE_NAMES[s], count(`store:${s}`), s))}
+          </>}
+          <div className="nav-group with-action">Collections
+            <button className="mini" title="New collection" onClick={() => setDialog({ kind: "newCollection" })}>＋</button>
+          </div>
+          {collections.length === 0 && <div className="nav-empty">Right-click a game to add it to a collection</div>}
+          {collections.map((c) => (
+            <div key={c.id} onContextMenu={(e) => { e.preventDefault(); setColMenu({ x: e.clientX, y: e.clientY, id: c.id }); }}>
+              {navBtn(`col:${c.id}`, c.name, c.keys.filter((k) => games.some((g) => g.key === k) && !hidden.includes(k)).length, "collection")}
+            </div>
+          ))}
+          {hidden.length > 0 && navBtn("hidden", "Hidden", count("hidden"), "hidden")}
+          <div className="nav-group">Tools</div>
+          {toolBtn("storage", "Storage", "▤")}
+          {toolBtn("wishlist", "Wishlist & prices", "♥")}
+          {toolBtn("settings", "Settings", "⚙")}
+        </div>
         <div className="sidebar-foot">
-          <span>{games.length} games · {formatSize(totalSize)}</span>
-          <select className="theme-picker" value={theme} onChange={(e) => setTheme(e.target.value)} title="Theme">
-            <option value="steam">Steam</option>
-            <option value="hydra">Hydra</option>
-            <option value="epic">Epic Games</option>
-            <option value="xbox">Xbox</option>
-            <option value="gog">GOG Galaxy</option>
-            <option value="playnite">Playnite</option>
-          </select>
+          <span title={`${visible.length} games · ${formatSize(totalSize)}`}>{visible.length} games · {formatSize(totalSize)}</span>
+          <button className="refresh" onClick={addGame} title="Add a game (.exe)">＋</button>
+          <button className="refresh" onClick={random} title="Pick a random game">🎲</button>
+          <button className="refresh" onClick={() => setBigPicture(true)} title="Big screen mode (controller)">🎮</button>
           <button className="refresh" onClick={refresh} disabled={loading} title="Rescan library">{loading ? "…" : "⟳"}</button>
         </div>
       </aside>
 
-      <main className="main">
-        {selected ? (
-          <GameDetails game={selected} onBack={() => setSelected(null)} onPlay={() => play(selected)}
-            fav={favs.has(key(selected))} onFav={() => toggleFav(selected)} />
+      <main className="main" ref={mainRef}>
+        {view === "details" && selectedGame ? (
+          <GameDetails game={selectedGame} running={running.includes(selectedGame.key)} onBack={() => setView("library")} onPlay={() => play(selectedGame)}
+            fav={isFav(selectedGame)} onFav={() => toggleFav(selectedGame)} onArt={() => setArtFor(selectedGame)}
+            onMenu={(x, y) => setMenu({ x, y, game: selectedGame })} toast={toast} />
+        ) : view === "storage" ? (
+          <Storage games={visible} toast={toast} onOpen={open} />
+        ) : view === "wishlist" ? (
+          <Wishlist toast={toast} />
+        ) : view === "settings" ? (
+          <SettingsView theme={theme} themes={THEMES} setTheme={setTheme} toast={toast}
+            onSaved={() => { saveJSON("artTried", []); fillArt(games); }} />
         ) : (
           <div className="library">
+            {filter === "all" && !query && recent.length > 0 && (
+              <div className="continue">
+                <h2 className="row-title">Continue playing</h2>
+                <div className="continue-row">
+                  {recent.map((g) => (
+                    <div key={g.key} className="wide-card" onClick={() => open(g)} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, game: g }); }}>
+                      {(g.hero || g.cover) && <img src={g.hero ?? g.cover!} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />}
+                      <div className="wide-shade" />
+                      <div className="wide-info">
+                        <b>{g.name}</b>
+                        <span>{running.includes(g.key) ? "● Running now" : `${formatPlaytime(g.playtime_secs)}${g.playtime_secs ? " played" : ""}`}</span>
+                      </div>
+                      <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }}>▶ Play</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="toolbar">
-              <h2>{LABELS[filter]} <span>({shown.length})</span></h2>
+              <h2>{filterLabel} <span>({shown.length})</span></h2>
               <div className="spacer" />
-              <label className="tool">Sort by
-                <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                  <option value="name">Alphabetical</option>
-                  <option value="size">Size on disk</option>
-                </select>
-              </label>
+              {filter !== "recent" && (
+                <label className="tool">Sort by
+                  <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                    <option value="name">Alphabetical</option>
+                    <option value="recent">Last played</option>
+                    <option value="playtime">Hours played</option>
+                    <option value="size">Size on disk</option>
+                  </select>
+                </label>
+              )}
               <input className="zoom" type="range" min={120} max={240} value={size} title="Card size"
-                onChange={(e) => { setSize(+e.target.value); save("cardSize", +e.target.value); }} />
+                onChange={(e) => { setSize(+e.target.value); saveJSON("cardSize", +e.target.value); }} />
             </div>
             {error && <p className="msg error">{error}</p>}
             {loading && games.length === 0 && <p className="msg">Scanning your library…</p>}
             {!loading && !error && shown.length === 0 && (
-              <p className="msg">{games.length === 0 ? "No installed Steam or Epic games found." : "No games match."}</p>
+              <p className="msg">{games.length === 0 ? "No installed games found. Use ＋ at the bottom left to add one." : filter.startsWith("col:") ? "This collection is empty. Right-click a game → Add to collection." : "No games here."}</p>
             )}
             <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
-              {shown.map((g) => (
-                <div key={key(g)} className="card" onClick={() => setSelected(g)} onDoubleClick={() => play(g)}>
-                  <div className="cover">
-                    {g.cover && <img src={g.cover} alt="" loading="lazy" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />}
-                    <span className="initials">{g.name}</span>
-                    <span className={`badge ${g.store}`}>{g.store === "steam" ? "Steam" : "Epic"}</span>
-                    <button className={favs.has(key(g)) ? "fav on" : "fav"} onClick={(e) => { e.stopPropagation(); toggleFav(g); }} title="Favorite">★</button>
-                    <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }} title="Play">▶ Play</button>
-                  </div>
-                  <div className="info"><span className="name" title={g.name}>{g.name}</span></div>
-                </div>
-              ))}
+              {shown.map(card)}
             </div>
           </div>
         )}
       </main>
+
+      {bigPicture && <BigPicture games={visible} recent={recent} favorites={visible.filter(isFav)} running={running} onPlay={play} onExit={() => setBigPicture(false)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.game)} onClose={() => setMenu(null)} />}
+      {colMenu && <ContextMenu x={colMenu.x} y={colMenu.y} onClose={() => setColMenu(null)} items={[
+        { label: "Rename…", onClick: () => setDialog({ kind: "renameCollection", id: colMenu.id }) },
+        { label: "Delete collection", danger: true, onClick: () => setDialog({ kind: "deleteCollection", id: colMenu.id }) },
+      ]} />}
+      {artFor && <ArtPicker game={artFor} onClose={() => setArtFor(null)} toast={toast}
+        onChange={(art) => setGames((l) => l.map((x) => x.key === artFor.key ? { ...x, ...art } : x))} />}
+      {dialog?.kind === "newCollection" && <Ask title="New collection" placeholder="e.g. Co-op with friends" onClose={() => setDialog(null)}
+        onOk={(name) => setCollections((c) => [...c, { id: String(Date.now()), name, keys: dialog.addKey ? [dialog.addKey] : [] }])} />}
+      {dialog?.kind === "renameCollection" && <Ask title="Rename collection" initial={collections.find((c) => c.id === dialog.id)?.name} onClose={() => setDialog(null)}
+        onOk={(name) => setCollections((cs) => cs.map((c) => c.id === dialog.id ? { ...c, name } : c))} />}
+      {dialog?.kind === "deleteCollection" && <Confirm title="Delete collection" ok="Delete" onClose={() => setDialog(null)}
+        text={`Delete “${collections.find((c) => c.id === dialog.id)?.name}”? The games stay in your library.`}
+        onOk={() => { setCollections((cs) => cs.filter((c) => c.id !== dialog.id)); if (filter === `col:${dialog.id}`) setFilter("all"); }} />}
+      {dialog?.kind === "renameGame" && <Ask title="Rename game" initial={dialog.game.name} onClose={() => setDialog(null)}
+        onOk={(name) => { invoke("rename_custom_game", { key: dialog.game.key, name }).then(() => setGames((l) => l.map((x) => x.key === dialog.game.key ? { ...x, name } : x))).catch((e) => toast(String(e))); }} />}
+      {dialog?.kind === "removeGame" && <Confirm title="Remove game" ok="Remove" onClose={() => setDialog(null)}
+        text={`Remove “${dialog.game.name}” from the launcher? Its files stay on your PC.`}
+        onOk={() => { invoke("remove_custom_game", { key: dialog.game.key }).then(() => { setGames((l) => l.filter((x) => x.key !== dialog.game.key)); setView("library"); }); }} />}
       {status && <div className="toast">{status}</div>}
     </div>
   );

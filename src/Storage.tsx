@@ -1,0 +1,69 @@
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Confirm } from "./ui";
+import { Game, STORE_NAMES, formatAgo, formatSize } from "./types";
+
+const sizeCache = new Map<string, number>();
+
+export default function Storage({ games, toast, onOpen }: { games: Game[]; toast: (m: string) => void; onOpen: (g: Game) => void }) {
+  const [sizes, setSizes] = useState<Record<string, number>>(() => Object.fromEntries(sizeCache));
+  const [confirm, setConfirm] = useState<Game | null>(null);
+
+  // Measure folders for games whose store doesn't report a size.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      for (const g of games) {
+        if (!live) return;
+        if (g.size_bytes || !g.install_path || sizeCache.has(g.key) || g.custom) continue;
+        try {
+          const s = await invoke<number>("folder_size", { path: g.install_path });
+          sizeCache.set(g.key, s);
+          if (live) setSizes((m) => ({ ...m, [g.key]: s }));
+        } catch { /* ignore */ }
+      }
+    })();
+    return () => { live = false; };
+  }, [games]);
+
+  const list = useMemo(() => games.map((g) => ({ g, size: g.size_bytes ?? sizes[g.key] ?? 0 })).sort((a, b) => b.size - a.size), [games, sizes]);
+  const total = list.reduce((s, x) => s + x.size, 0);
+  const max = list[0]?.size || 1;
+  const measuring = games.some((g) => !g.size_bytes && g.install_path && !g.custom && sizes[g.key] === undefined);
+
+  const uninstall = async (g: Game) => {
+    try { toast(await invoke<string>("uninstall_game", { key: g.key })); }
+    catch (e) { toast(String(e)); }
+  };
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h2>Storage</h2>
+        <span className="page-sub">{formatSize(total)} used by {games.length} games{measuring ? " · measuring…" : ""}</span>
+      </div>
+      <div className="storage-list">
+        {list.map(({ g, size }) => (
+          <div key={g.key} className="storage-row">
+            <div className="s-thumb" onClick={() => onOpen(g)}>{g.cover ? <img src={g.cover} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} /> : null}</div>
+            <div className="s-main">
+              <div className="s-top">
+                <b onClick={() => onOpen(g)}>{g.name}</b>
+                <span className="s-meta">{STORE_NAMES[g.store]} · last played {formatAgo(g.last_played).toLowerCase()}</span>
+                <span className="spacer" />
+                <span className="s-size">{size ? formatSize(size) : g.custom ? "—" : "…"}</span>
+              </div>
+              <div className="s-bar"><div style={{ width: `${(size / max) * 100}%` }} /></div>
+            </div>
+            <div className="s-actions">
+              {g.install_path && <button className="btn" onClick={() => invoke("open_folder", { path: g.install_path }).catch((e) => toast(String(e)))}>Open folder</button>}
+              {!g.custom && <button className="btn danger" onClick={() => setConfirm(g)}>Uninstall</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+      {confirm && <Confirm title="Uninstall" ok="Continue" onClose={() => setConfirm(null)} onOk={() => uninstall(confirm)}
+        text={`Uninstall “${confirm.name}”? This opens ${STORE_NAMES[confirm.store]}'s uninstaller, which will ask you to confirm.`} />}
+    </div>
+  );
+}
