@@ -26,6 +26,8 @@ export default function App() {
   const [sort, setSort] = useState<Sort>("name");
   const [size, setSize] = useState(() => Number(localStorage.getItem("cardSize")) || 160);
   const [favs, setFavs] = useState(() => loadSet("favorites"));
+  const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "steam");
+  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem("theme", theme); } catch { /* ignore */ }; }, [theme]);
   const [selected, setSelected] = useState<Game | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
@@ -75,6 +77,12 @@ export default function App() {
         ))}
         <div className="sidebar-foot">
           <span>{games.length} games · {formatSize(totalSize)}</span>
+          <select className="theme-picker" value={theme} onChange={(e) => setTheme(e.target.value)} title="Theme">
+            <option value="steam">Steam</option>
+            <option value="hydra">Hydra</option>
+            <option value="neon">Neon</option>
+            <option value="light">Light</option>
+          </select>
           <button className="refresh" onClick={refresh} disabled={loading} title="Rescan library">{loading ? "…" : "⟳"}</button>
         </div>
       </aside>

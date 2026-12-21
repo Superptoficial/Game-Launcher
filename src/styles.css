@@ -29,7 +29,7 @@ button { font: inherit; cursor: pointer; border: none; }
 .dot.all { background: var(--blue); } .dot.favorites { background: #ffc82c; } .dot.steam { background: #2a6fdb; } .dot.epic { background: #e5e5e5; }
 .count { color: #626a75; font-size: 12px; }
 .sidebar-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: #626a75; }
-.sidebar-foot span { flex: 1; }
+.sidebar-foot span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
 .refresh { width: 30px; height: 30px; border-radius: 3px; background: rgba(103,193,245,.15); color: var(--blue); font-size: 16px; }
 .refresh:hover { background: var(--blue); color: #fff; }
 .refresh:disabled { opacity: .5; }
