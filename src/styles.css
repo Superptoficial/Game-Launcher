@@ -60,7 +60,7 @@ button { font: inherit; cursor: pointer; border: none; }
 .card:hover .fav, .fav.on { opacity: 1; }
 .fav.on { color: #ffc82c; }
 .quick-play { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; padding: 7px 0; border-radius: 3px; background: var(--green); color: #fff; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; box-shadow: 0 4px 12px rgba(0,0,0,.6); opacity: 0; transform: translateY(6px); transition: opacity .18s, transform .18s; }
-.card:hover .quick-play { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; padding: 7px 0; border-radius: 3px; background: var(--green); color: #fff; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; box-shadow: 0 4px 12px rgba(0,0,0,.6); opacity: 0; transform: translateY(6px); transition: opacity .18s, transform .18s; }
+.card:hover .quick-play { opacity: 1; transform: none; }
 .quick-play:hover { background: var(--green-hi); }
 .info { padding: 9px 2px 0; }
 .name { display: block; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
