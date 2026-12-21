@@ -1,0 +1,87 @@
+//! Data saved between runs: playtime, custom games, artwork choices, settings and wishlist.
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub sgdb_key: String,
+    pub steam_api_key: String,
+    pub minimize_to_tray: bool,
+    pub price_alerts: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct CustomGame {
+    pub id: String,
+    pub name: String,
+    pub exe: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Art {
+    pub cover: Option<String>,
+    pub hero: Option<String>,
+    pub logo: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct WishItem {
+    pub id: String,
+    pub title: String,
+    pub thumb: String,
+    pub target: f64,
+    #[serde(default)]
+    pub price: Option<f64>,
+    #[serde(default)]
+    pub retail: Option<f64>,
+    #[serde(default)]
+    pub store: Option<String>,
+    #[serde(default)]
+    pub deal_id: Option<String>,
+    #[serde(default)]
+    pub notified: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Data {
+    pub playtime: HashMap<String, u64>,
+    pub last_played: HashMap<String, i64>,
+    pub custom_games: Vec<CustomGame>,
+    pub art: HashMap<String, Art>,
+    pub settings: Settings,
+    pub wishlist: Vec<WishItem>,
+    pub tray_favorites: Vec<String>,
+    #[serde(skip)]
+    pub path: PathBuf,
+}
+
+impl Data {
+    pub fn load(path: PathBuf) -> Self {
+        let mut d: Data = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        d.path = path;
+        d
+    }
+
+    pub fn save(&self) {
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            // Write to a temp file first so a crash can't leave a half-written file.
+            let tmp = self.path.with_extension("tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.path);
+            }
+        }
+    }
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}

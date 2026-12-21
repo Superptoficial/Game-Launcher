@@ -1,4 +1,4 @@
-use crate::Game;
+use crate::{Game, Launch};
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -13,13 +13,13 @@ struct Manifest {
     #[serde(default)]
     b_is_incomplete_install: bool,
     #[serde(default)]
+    app_categories: Vec<String>,
+    #[serde(default)]
     install_location: Option<String>,
     #[serde(default)]
     install_size: Option<u64>,
     #[serde(default)]
     app_version_string: Option<String>,
-    #[serde(default)]
-    app_categories: Vec<String>,
 }
 
 fn manifests_dir() -> PathBuf {
@@ -33,19 +33,15 @@ pub fn parse_manifest(text: &str) -> Option<Game> {
     if m.b_is_incomplete_install || (!m.app_categories.is_empty() && !m.app_categories.iter().any(|c| c == "games")) {
         return None;
     }
-    Some(Game {
-        install_path: m.install_location,
-        size_bytes: m.install_size,
-        version: m.app_version_string,
-        launch_url: format!(
-            "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true",
-            m.catalog_namespace, m.catalog_item_id, m.app_name
-        ),
-        id: m.app_name,
-        name: m.display_name,
-        store: "epic",
-        cover: None,
-    })
+    let url = format!(
+        "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true",
+        m.catalog_namespace, m.catalog_item_id, m.app_name
+    );
+    let mut g = Game::new("epic", m.app_name, m.display_name, Launch::Url(url));
+    g.install_path = m.install_location;
+    g.size_bytes = m.install_size;
+    g.version = m.app_version_string;
+    Some(g)
 }
 
 pub fn scan() -> Vec<Game> {
@@ -67,7 +63,7 @@ mod tests {
         let json = r#"{"DisplayName":"Fortnite","AppName":"Fortnite","CatalogNamespace":"fn","CatalogItemId":"4fe7","bIsIncompleteInstall":false,"AppCategories":["public","games","applications"]}"#;
         let g = parse_manifest(json).unwrap();
         assert_eq!(g.name, "Fortnite");
-        assert_eq!(g.launch_url, "com.epicgames.launcher://apps/fn%3A4fe7%3AFortnite?action=launch&silent=true");
+        assert!(matches!(g.launch, Launch::Url(ref u) if u == "com.epicgames.launcher://apps/fn%3A4fe7%3AFortnite?action=launch&silent=true"));
     }
 
     #[test]

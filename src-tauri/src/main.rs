@@ -1,53 +1,235 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod data;
 mod epic;
+mod net;
+mod others;
+mod playtime;
 mod steam;
 
+use data::{now, Art, CustomGame, Data, Settings, WishItem};
 use serde::Serialize;
+use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Clone, Debug, Default)]
+pub enum Launch {
+    #[default]
+    None,
+    Url(String),
+    Exe { path: String, args: Vec<String>, cwd: Option<String> },
+    Shell(String),
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct Game {
+    pub key: String,
     pub id: String,
     pub name: String,
-    pub store: &'static str,
-    pub launch_url: String,
+    pub store: String,
+    #[serde(skip)]
+    pub launch: Launch,
     pub cover: Option<String>,
+    pub hero: Option<String>,
+    pub logo: Option<String>,
     pub install_path: Option<String>,
     pub size_bytes: Option<u64>,
     pub version: Option<String>,
+    pub playtime_secs: u64,
+    pub last_played: Option<i64>,
+    pub custom: bool,
+}
+
+impl Game {
+    pub fn new(store: &str, id: String, name: String, launch: Launch) -> Self {
+        Game { key: format!("{store}:{id}"), id, name, store: store.into(), launch, ..Default::default() }
+    }
+
+    /// Path prefix used to detect this game's process.
+    fn track(&self) -> Option<String> {
+        if self.custom {
+            if let Launch::Exe { path, .. } = &self.launch {
+                return Some(playtime::track_prefix(path, true));
+            }
+        }
+        self.install_path.as_deref().map(|p| playtime::track_prefix(p, false))
+    }
+}
+
+struct AppState {
+    games: Mutex<Vec<Game>>,
+    data: Mutex<Data>,
+    running: Mutex<Vec<String>>,
+}
+
+type S<'a> = State<'a, AppState>;
+
+fn find(state: &S, key: &str) -> Result<Game, String> {
+    state.games.lock().unwrap().iter().find(|g| g.key == key).cloned().ok_or_else(|| "Game not found — try refreshing".into())
+}
+
+fn apply_data(g: &mut Game, d: &Data) {
+    g.playtime_secs = d.playtime.get(&g.key).copied().unwrap_or(0);
+    g.last_played = d.last_played.get(&g.key).copied();
+    if let Some(a) = d.art.get(&g.key) {
+        if a.cover.is_some() { g.cover = a.cover.clone(); }
+        if a.hero.is_some() { g.hero = a.hero.clone(); }
+        if a.logo.is_some() { g.logo = a.logo.clone(); }
+    }
+}
+
+fn custom_game(c: &CustomGame) -> Game {
+    let dir = Path::new(&c.exe).parent().map(|p| p.to_string_lossy().to_string());
+    let mut g = Game::new("custom", c.id.clone(), c.name.clone(), Launch::Exe { path: c.exe.clone(), args: c.args.clone(), cwd: dir.clone() });
+    g.install_path = dir;
+    g.custom = true;
+    g
+}
+
+// ---------------- Library ----------------
+
+#[tauri::command]
+async fn get_games(state: S<'_>) -> Result<Vec<Game>, String> {
+    let customs = state.data.lock().unwrap().custom_games.clone();
+    let mut games = tauri::async_runtime::spawn_blocking(|| {
+        let mut v = steam::scan();
+        v.extend(epic::scan());
+        v.extend(others::scan());
+        v
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    games.extend(customs.iter().map(custom_game));
+    {
+        let d = state.data.lock().unwrap();
+        games.iter_mut().for_each(|g| apply_data(g, &d));
+    }
+    *state.games.lock().unwrap() = games.clone();
+    Ok(games)
 }
 
 #[tauri::command]
-fn get_games() -> Vec<Game> {
-    let mut games = steam::scan();
-    games.extend(epic::scan());
-    games
+fn get_running(state: S) -> Vec<String> {
+    state.running.lock().unwrap().clone()
+}
+
+fn do_launch(g: &Game) -> Result<(), String> {
+    match &g.launch {
+        Launch::Url(u) => open::that_detached(u).map_err(|e| e.to_string()),
+        Launch::Shell(s) => std::process::Command::new("explorer.exe").arg(s).spawn().map(|_| ()).map_err(|e| e.to_string()),
+        Launch::Exe { path, args, cwd } => {
+            if !Path::new(path).exists() {
+                return Err("The game's file is missing".into());
+            }
+            if !path.to_lowercase().ends_with(".exe") {
+                return open::that_detached(path).map_err(|e| e.to_string());
+            }
+            let mut cmd = std::process::Command::new(path);
+            cmd.args(args);
+            if let Some(dir) = cwd {
+                cmd.current_dir(dir);
+            }
+            cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        }
+        Launch::None => Err("Couldn't find how to start this game".into()),
+    }
 }
 
 #[tauri::command]
-fn launch_game(url: String) -> Result<(), String> {
-    // Only allow the store protocols we generate ourselves.
-    if !(url.starts_with("steam://rungameid/") || url.starts_with("com.epicgames.launcher://apps/")) {
-        return Err("Unsupported launch URL".into());
-    }
-    open::that_detached(&url).map_err(|e| e.to_string())
+fn launch_game(state: S, key: String) -> Result<(), String> {
+    let g = find(&state, &key)?;
+    do_launch(&g)?;
+    let mut d = state.data.lock().unwrap();
+    d.last_played.insert(key, now());
+    d.save();
+    Ok(())
 }
 
-/// Steam store page data (description, screenshots, developer, etc.).
 #[tauri::command]
-async fn steam_details(app_id: String) -> Result<serde_json::Value, String> {
-    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Invalid app id".into());
+async fn add_custom_game(app: AppHandle, state: S<'_>) -> Result<Option<Game>, String> {
+    let Some(file) = app.dialog().file().set_title("Choose a game to add").add_filter("Games", &["exe", "lnk", "bat", "url"]).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Game".into());
+    let c = CustomGame { id: format!("{}", now()), name, exe: path.to_string_lossy().to_string(), args: vec![] };
+    let g = custom_game(&c);
+    {
+        let mut d = state.data.lock().unwrap();
+        d.custom_games.push(c);
+        d.save();
     }
-    let url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l=english");
-    let json: serde_json::Value = reqwest::get(&url).await.map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
-    let entry = &json[&app_id];
-    if entry["success"].as_bool() != Some(true) {
-        return Err("No store page for this game".into());
+    state.games.lock().unwrap().push(g.clone());
+    Ok(Some(g))
+}
+
+#[tauri::command]
+fn rename_custom_game(state: S, key: String, name: String) -> Result<(), String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Name can't be empty".into());
     }
-    Ok(entry["data"].clone())
+    let mut d = state.data.lock().unwrap();
+    let c = d.custom_games.iter_mut().find(|c| format!("custom:{}", c.id) == key).ok_or("Not a custom game")?;
+    c.name = name.clone();
+    d.save();
+    drop(d);
+    if let Some(g) = state.games.lock().unwrap().iter_mut().find(|g| g.key == key) {
+        g.name = name;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_custom_game(state: S, key: String) {
+    let mut d = state.data.lock().unwrap();
+    d.custom_games.retain(|c| format!("custom:{}", c.id) != key);
+    d.save();
+    state.games.lock().unwrap().retain(|g| g.key != key);
+}
+
+#[tauri::command]
+async fn folder_size(path: String) -> Result<u64, String> {
+    fn walk(p: &Path) -> u64 {
+        std::fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&e.path()),
+                Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => 0,
+            })
+            .sum()
+    }
+    tauri::async_runtime::spawn_blocking(move || walk(Path::new(&path))).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn uninstall_game(state: S, key: String) -> Result<String, String> {
+    let g = find(&state, &key)?;
+    let open = |u: &str| open::that_detached(u).map_err(|e| e.to_string());
+    match g.store.as_str() {
+        "steam" => open(&format!("steam://uninstall/{}", g.id)).map(|_| "Steam will ask you to confirm.".into()),
+        "gog" => {
+            let unins = g.install_path.as_deref().map(|p| Path::new(p).join("unins000.exe")).filter(|p| p.exists());
+            match unins {
+                Some(p) => std::process::Command::new(p).spawn().map(|_| "GOG uninstaller opened.".into()).map_err(|e| e.to_string()),
+                None => open("ms-settings:appsfeatures").map(|_| "Remove it from Windows' installed apps list.".into()),
+            }
+        }
+        "epic" => open("com.epicgames.launcher://store/library").map(|_| "Uninstall it from the Epic library (… menu → Uninstall).".into()),
+        "custom" => Err("Custom games aren't installed by a store. Use “Remove from library” instead.".into()),
+        _ => open("ms-settings:appsfeatures").map(|_| "Remove it from Windows' installed apps list.".into()),
+    }
 }
 
 #[tauri::command]
@@ -66,9 +248,380 @@ fn open_store_page(app_id: String) -> Result<(), String> {
     open::that_detached(format!("steam://store/{app_id}")).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https links can be opened".into());
+    }
+    open::that_detached(&url).map_err(|e| e.to_string())
+}
+
+// ---------------- Store info, news, achievements ----------------
+
+fn digits(id: &str) -> Result<(), String> {
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) { Ok(()) } else { Err("Invalid app id".into()) }
+}
+
+/// Store page data for any game. Non-Steam games are matched to Steam by name.
+#[tauri::command]
+async fn store_info(state: S<'_>, key: String) -> Result<Value, String> {
+    let g = find(&state, &key)?;
+    let app_id = if g.store == "steam" {
+        g.id.clone()
+    } else {
+        net::find_steam_app(&g.name).await?.ok_or("No store info found for this game")?
+    };
+    let data = net::steam_details(&app_id).await?;
+    Ok(json!({ "app_id": app_id, "matched": g.store != "steam", "data": data }))
+}
+
+#[tauri::command]
+async fn steam_news(app_id: String) -> Result<Value, String> {
+    digits(&app_id)?;
+    net::steam_news(&app_id).await
+}
+
+#[tauri::command]
+async fn achievements(state: S<'_>, app_id: String) -> Result<Value, String> {
+    digits(&app_id)?;
+    let key = state.data.lock().unwrap().settings.steam_api_key.clone();
+    if key.is_empty() {
+        return Err("no_key".into());
+    }
+    let steam_id = steam::current_steam_id().ok_or("Couldn't find your Steam account")?;
+    net::achievements(&app_id, &key, &steam_id).await
+}
+
+// ---------------- Artwork (SteamGridDB) ----------------
+
+fn sgdb_key(state: &S) -> Result<String, String> {
+    let k = state.data.lock().unwrap().settings.sgdb_key.clone();
+    if k.is_empty() { Err("no_key".into()) } else { Ok(k) }
+}
+
+#[tauri::command]
+async fn sgdb_search(state: S<'_>, name: String) -> Result<Value, String> {
+    let key = sgdb_key(&state)?;
+    net::sgdb_search(&name, &key).await
+}
+
+#[tauri::command]
+async fn sgdb_images(state: S<'_>, kind: String, id: String, steam_app: bool) -> Result<Vec<String>, String> {
+    let key = sgdb_key(&state)?;
+    digits(&id)?;
+    net::sgdb_images(&kind, &id, steam_app, &key).await
+}
+
+fn store_art(state: &S, key: &str, f: impl FnOnce(&mut Art)) -> Art {
+    let mut d = state.data.lock().unwrap();
+    let art = d.art.entry(key.to_string()).or_default();
+    f(art);
+    let out = art.clone();
+    d.save();
+    out
+}
+
+/// Sets (or clears, with `url: null`) a custom cover, hero or logo.
+#[tauri::command]
+fn set_art(state: S, key: String, kind: String, url: Option<String>) -> Result<Art, String> {
+    if url.as_deref().is_some_and(|u| !u.starts_with("https://")) {
+        return Err("Bad image URL".into());
+    }
+    let art = store_art(&state, &key, |a| match kind.as_str() {
+        "cover" => a.cover = url,
+        "hero" => a.hero = url,
+        "logo" => a.logo = url,
+        _ => {}
+    });
+    Ok(art)
+}
+
+/// Fills in missing art for a non-Steam game from SteamGridDB.
+#[tauri::command]
+async fn auto_art(state: S<'_>, key: String) -> Result<Art, String> {
+    let api = sgdb_key(&state)?;
+    let g = find(&state, &key)?;
+    let results = net::sgdb_search(&g.name, &api).await?;
+    let Some(id) = results.get(0).and_then(|r| r["id"].as_u64()).map(|i| i.to_string()) else {
+        return Ok(store_art(&state, &key, |_| {}));
+    };
+    let first = |v: Result<Vec<String>, String>| v.ok().and_then(|l| l.into_iter().next());
+    let cover = first(net::sgdb_images("grids", &id, false, &api).await);
+    let hero = first(net::sgdb_images("heroes", &id, false, &api).await);
+    let logo = first(net::sgdb_images("logos", &id, false, &api).await);
+    Ok(store_art(&state, &key, |a| {
+        a.cover = a.cover.take().or(cover);
+        a.hero = a.hero.take().or(hero);
+        a.logo = a.logo.take().or(logo);
+    }))
+}
+
+// ---------------- Settings ----------------
+
+#[tauri::command]
+fn get_settings(app: AppHandle, state: S) -> Value {
+    let s = state.data.lock().unwrap().settings.clone();
+    json!({
+        "settings": s,
+        "autostart": app.autolaunch().is_enabled().unwrap_or(false),
+        "steam_id": steam::current_steam_id(),
+    })
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: S, settings: Settings, autostart: bool) -> Result<(), String> {
+    {
+        let mut d = state.data.lock().unwrap();
+        d.settings = Settings { sgdb_key: settings.sgdb_key.trim().into(), steam_api_key: settings.steam_api_key.trim().into(), ..settings };
+        d.save();
+    }
+    let al = app.autolaunch();
+    (if autostart { al.enable() } else { al.disable() }).map_err(|e| format!("Couldn't change start-with-Windows: {e}"))
+}
+
+// ---------------- Tray ----------------
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let state = app.state::<AppState>();
+    let favs = state.data.lock().unwrap().tray_favorites.clone();
+    let games = state.games.lock().unwrap().clone();
+    let menu = Menu::new(app)?;
+    menu.append(&MenuItem::with_id(app, "show", "Open Game Launcher", true, None::<&str>)?)?;
+    let fav_games: Vec<&Game> = favs.iter().filter_map(|k| games.iter().find(|g| &g.key == k)).take(12).collect();
+    if !fav_games.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        for g in fav_games {
+            menu.append(&MenuItem::with_id(app, format!("play:{}", g.key), format!("▶  {}", g.name), true, None::<&str>)?)?;
+        }
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+fn refresh_tray(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+#[tauri::command]
+fn set_tray_favorites(app: AppHandle, state: S, keys: Vec<String>) {
+    {
+        let mut d = state.data.lock().unwrap();
+        if d.tray_favorites == keys {
+            return;
+        }
+        d.tray_favorites = keys;
+        d.save();
+    }
+    refresh_tray(&app);
+}
+
+// ---------------- Wishlist / price alerts ----------------
+
+#[tauri::command]
+async fn deal_search(title: String) -> Result<Value, String> {
+    net::deal_search(&title).await
+}
+
+#[tauri::command]
+fn wishlist_get(state: S) -> Vec<WishItem> {
+    state.data.lock().unwrap().wishlist.clone()
+}
+
+#[tauri::command]
+fn wishlist_add(state: S, item: WishItem) -> Vec<WishItem> {
+    let mut d = state.data.lock().unwrap();
+    if !d.wishlist.iter().any(|w| w.id == item.id) {
+        d.wishlist.push(item);
+        d.save();
+    }
+    d.wishlist.clone()
+}
+
+#[tauri::command]
+fn wishlist_remove(state: S, id: String) -> Vec<WishItem> {
+    let mut d = state.data.lock().unwrap();
+    d.wishlist.retain(|w| w.id != id);
+    d.save();
+    d.wishlist.clone()
+}
+
+#[tauri::command]
+fn wishlist_set_target(state: S, id: String, target: f64) -> Vec<WishItem> {
+    let mut d = state.data.lock().unwrap();
+    if let Some(w) = d.wishlist.iter_mut().find(|w| w.id == id) {
+        w.target = target.max(0.0);
+        w.notified = false;
+    }
+    d.save();
+    d.wishlist.clone()
+}
+
+/// Updates wishlist prices and sends a notification for anything at or below its target.
+async fn update_prices(app: &AppHandle) -> Result<Vec<WishItem>, String> {
+    let state = app.state::<AppState>();
+    let ids: Vec<String> = state.data.lock().unwrap().wishlist.iter().map(|w| w.id.clone()).collect();
+    let mut prices = Vec::new();
+    for chunk in ids.chunks(25) {
+        prices.extend(net::best_prices(chunk).await?);
+    }
+    let (list, alerts) = {
+        let mut d = state.data.lock().unwrap();
+        let alerts_on = d.settings.price_alerts;
+        let mut alerts = Vec::new();
+        for w in d.wishlist.iter_mut() {
+            if let Some((_, p)) = prices.iter().find(|(id, _)| id == &w.id) {
+                w.price = Some(p.price);
+                w.retail = Some(p.retail);
+                w.store = Some(p.store.clone());
+                w.deal_id = Some(p.deal_id.clone());
+                if p.price <= w.target && !w.notified {
+                    w.notified = true;
+                    if alerts_on {
+                        alerts.push(format!("{} is ${:.2} on {}", w.title, p.price, p.store));
+                    }
+                } else if p.price > w.target {
+                    w.notified = false;
+                }
+            }
+        }
+        d.save();
+        (d.wishlist.clone(), alerts)
+    };
+    for a in alerts {
+        let _ = app.notification().builder().title("Price alert").body(a).show();
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+async fn wishlist_refresh(app: AppHandle) -> Result<Vec<WishItem>, String> {
+    update_prices(&app).await
+}
+
+// ---------------- App ----------------
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_games, launch_game, steam_details, open_folder, open_store_page])
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
+        .setup(|app| {
+            let path = app.path().app_data_dir()?.join("data.json");
+            app.manage(AppState { games: Mutex::new(vec![]), data: Mutex::new(Data::load(path)), running: Mutex::new(vec![]) });
+
+            let menu = tray_menu(app.handle())?;
+            TrayIconBuilder::with_id("main")
+                .icon(app.default_window_icon().cloned().expect("app icon"))
+                .tooltip("Game Launcher")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "show" => show_main(app),
+                    "quit" => app.exit(0),
+                    id if id.starts_with("play:") => {
+                        let state = app.state::<AppState>();
+                        let g = state.games.lock().unwrap().iter().find(|g| g.key == id[5..]).cloned();
+                        if let Some(g) = g {
+                            if do_launch(&g).is_ok() {
+                                let mut d = state.data.lock().unwrap();
+                                d.last_played.insert(g.key, now());
+                                d.save();
+                            }
+                        }
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            if std::env::args().any(|a| a == "--minimized") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+
+            // Playtime: every 10 s, see which games are running and add the time.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut sys = sysinfo::System::new();
+                let mut ticks = 0u32;
+                loop {
+                    std::thread::sleep(Duration::from_secs(10));
+                    let state = handle.state::<AppState>();
+                    let tracked: Vec<(String, String)> = state.games.lock().unwrap().iter().filter_map(|g| g.track().map(|t| (g.key.clone(), t))).collect();
+                    if tracked.is_empty() {
+                        continue;
+                    }
+                    playtime::refresh(&mut sys);
+                    let running = playtime::running(&sys, &tracked);
+                    if !running.is_empty() {
+                        let mut d = state.data.lock().unwrap();
+                        for k in &running {
+                            *d.playtime.entry(k.clone()).or_default() += 10;
+                            d.last_played.insert(k.clone(), now());
+                        }
+                        ticks += 1;
+                        if ticks % 6 == 0 {
+                            d.save();
+                        }
+                    } else if ticks % 6 != 0 {
+                        ticks = 0;
+                        state.data.lock().unwrap().save();
+                    }
+                    *state.running.lock().unwrap() = running;
+                }
+            });
+
+            // Price alerts: check a minute after start, then every 6 hours.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(60));
+                loop {
+                    let enabled = {
+                        let state = handle.state::<AppState>();
+                        let d = state.data.lock().unwrap();
+                        d.settings.price_alerts && !d.wishlist.is_empty()
+                    };
+                    if enabled {
+                        let _ = tauri::async_runtime::block_on(update_prices(&handle));
+                    }
+                    std::thread::sleep(Duration::from_secs(6 * 3600));
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let to_tray = window.state::<AppState>().data.lock().unwrap().settings.minimize_to_tray;
+                if to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_games, get_running, launch_game, add_custom_game, rename_custom_game, remove_custom_game,
+            folder_size, uninstall_game, open_folder, open_store_page, open_url,
+            store_info, steam_news, achievements,
+            sgdb_search, sgdb_images, set_art, auto_art,
+            get_settings, save_settings, set_tray_favorites,
+            deal_search, wishlist_get, wishlist_add, wishlist_remove, wishlist_set_target, wishlist_refresh
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Game Launcher");
 }
