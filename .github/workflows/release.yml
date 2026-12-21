@@ -43,6 +43,11 @@ jobs:
             - Storage view by drive (games, other files and free space per disk)
             - Wishlist with price alerts
             - Automatic updates: new versions show up inside the app (from v0.3.0 on)
+            - Free games tracker, stats page, Steam friends list, Ctrl+K quick search
+            - Completion status, ratings, tags and smart collections
+            - Price comparison across shops, with price history
+            - News & status page, game notes, save/mod folders, mod manager shortcuts
+            - Duplicate finder, library backup, custom backgrounds and a custom theme builder
             - Tray icon, close to tray, start with Windows
             - Themes: Steam, Hydra, Epic Games, Xbox, GOG Galaxy, Playnite
 
