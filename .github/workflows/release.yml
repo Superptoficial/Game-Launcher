@@ -40,7 +40,9 @@ jobs:
             - Game pages with description, screenshots, news, system requirements and Steam achievements
             - Custom artwork from SteamGridDB
             - Big screen mode with controller support, random game picker
-            - Storage view, wishlist with price alerts
+            - Storage view by drive (games, other files and free space per disk)
+            - Wishlist with price alerts
+            - Automatic updates: new versions show up inside the app (from v0.3.0 on)
             - Tray icon, close to tray, start with Windows
             - Themes: Steam, Hydra, Epic Games, Xbox, GOG Galaxy, Playnite
 
