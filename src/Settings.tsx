@@ -1,14 +1,29 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Update } from "./App";
+import { Background, CustomTheme, DEFAULT_CUSTOM } from "./types";
 
 type Settings = { sgdb_key: string; steam_api_key: string; minimize_to_tray: boolean; price_alerts: boolean; no_update_check: boolean };
-const THEME_NAMES: Record<string, string> = { steam: "Steam", hydra: "Hydra", epic: "Epic Games", xbox: "Xbox", gog: "GOG Galaxy", playnite: "Playnite" };
+const THEME_NAMES: Record<string, string> = { steam: "Steam", hydra: "Hydra", epic: "Epic Games", xbox: "Xbox", gog: "GOG Galaxy", playnite: "Playnite", custom: "Custom" };
+const FONTS = ["Segoe UI", "Bahnschrift", "Consolas", "Georgia", "Trebuchet MS", "Verdana", "Arial Black"];
 
-export default function SettingsView({ theme, themes, setTheme, toast, onSaved, onUpdate, onInstall }: {
+export default function SettingsView({ theme, themes, setTheme, toast, onSaved, onUpdate, onInstall, custom, setCustom, bg, setBg }: {
   theme: string; themes: string[]; setTheme: (t: string) => void; toast: (m: string) => void; onSaved: () => void;
   onUpdate: (u: Update | null) => void; onInstall: (u: Update) => void;
+  custom: CustomTheme; setCustom: (c: CustomTheme) => void; bg: Background | null; setBg: (b: Background | null) => void;
 }) {
+  const pickBg = async () => {
+    try {
+      const path = await invoke<string | null>("set_background");
+      if (path) setBg({ path, video: /\.(mp4|webm)$/i.test(path), dim: bg?.dim ?? 55, blur: bg?.blur ?? 0 });
+    } catch (e) { toast(String(e)); }
+  };
+  const color = (k: keyof CustomTheme, label: string) => (
+    <label className="color-field">
+      <input type="color" value={custom[k] as string} onChange={(e) => setCustom({ ...custom, [k]: e.target.value })} />
+      <span>{label}</span>
+    </label>
+  );
   const [version, setVersion] = useState("");
   const [checking, setChecking] = useState(false);
   const [found, setFound] = useState<Update | null | undefined>(undefined);
@@ -34,7 +49,7 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved, 
   const link = (url: string) => invoke("open_url", { url });
 
   const save = async () => {
-    const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried"];
+    const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried", "meta", "customTheme"];
   const exportBackup = async () => {
     const local: Record<string, unknown> = {};
     for (const k of LOCAL_KEYS) { const v = localStorage.getItem(k); if (v != null) { try { local[k] = JSON.parse(v); } catch { local[k] = v; } } }
@@ -60,7 +75,7 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved, 
     } catch (e) { toast(String(e)); }
   };
 
-  const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried"];
+  const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried", "meta", "customTheme"];
   const exportBackup = async () => {
     const local: Record<string, unknown> = {};
     for (const k of LOCAL_KEYS) { const v = localStorage.getItem(k); if (v != null) { try { local[k] = JSON.parse(v); } catch { local[k] = v; } } }
@@ -92,6 +107,43 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved, 
             </button>
           ))}
         </div>
+      </section>
+
+      {theme === "custom" && (
+        <section className="set-group">
+          <h3>Custom theme</h3>
+          <div className="custom-grid">
+            {color("bg", "Background")}
+            {color("side", "Sidebar & panels")}
+            {color("text", "Text")}
+            {color("accent", "Accent")}
+            {color("play", "Play button")}
+          </div>
+          <div className="custom-row">
+            <label className="range-field">Corner roundness <input type="range" min={0} max={20} value={custom.radius} onChange={(e) => setCustom({ ...custom, radius: +e.target.value })} /><span>{custom.radius}px</span></label>
+            <label className="range-field">Font
+              <select className="field small" value={custom.font} onChange={(e) => setCustom({ ...custom, font: e.target.value })}>
+                {FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: f }}>{f}</option>)}
+              </select>
+            </label>
+            <button className="btn" onClick={() => setCustom(DEFAULT_CUSTOM)}>Reset</button>
+          </div>
+        </section>
+      )}
+
+      <section className="set-group">
+        <h3>Background</h3>
+        <p className="set-help">Use your own picture or video behind the library. Videos play muted on a loop.</p>
+        <div className="update-row">
+          <button className="btn" onClick={pickBg}>{bg ? "Change background…" : "Choose image or video…"}</button>
+          {bg && <button className="btn" onClick={() => { invoke("clear_background"); setBg(null); }}>Remove</button>}
+        </div>
+        {bg && (
+          <div className="custom-row">
+            <label className="range-field">Darken <input type="range" min={0} max={90} value={bg.dim} onChange={(e) => setBg({ ...bg, dim: +e.target.value })} /><span>{bg.dim}%</span></label>
+            <label className="range-field">Blur <input type="range" min={0} max={30} value={bg.blur} onChange={(e) => setBg({ ...bg, blur: +e.target.value })} /><span>{bg.blur}px</span></label>
+          </div>
+        )}
       </section>
 
       <section className="set-group">

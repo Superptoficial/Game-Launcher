@@ -58,3 +58,20 @@ export const plainText = (s?: string) => {
   const doc = new DOMParser().parseFromString(html, "text/html");
   return (doc.body.textContent ?? "").replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
 };
+
+export type Status = "playing" | "backlog" | "finished" | "completed" | "dropped";
+export type Meta = { status?: Status; rating?: number; tags?: string[] };
+export const STATUS_LABEL: Record<Status, string> = { playing: "Playing", backlog: "Backlog", finished: "Finished", completed: "100% completed", dropped: "Dropped" };
+
+/** Built-in smart collections that fill themselves. */
+export const SMART: { id: string; label: string; test: (g: Game, m: Meta | undefined) => boolean }[] = [
+  { id: "never", label: "Never played", test: (g) => !g.playtime_secs && !g.last_played },
+  { id: "short", label: "Under 2 hours", test: (g) => g.playtime_secs > 0 && g.playtime_secs < 7200 },
+  { id: "month", label: "Played this month", test: (g) => !!g.last_played && Date.now() / 1000 - g.last_played < 30 * 86400 },
+  { id: "forgotten", label: "Not played in 6 months", test: (g) => !!g.last_played && Date.now() / 1000 - g.last_played > 182 * 86400 },
+  { id: "rated", label: "Rated 4★ or more", test: (_, m) => (m?.rating ?? 0) >= 4 },
+];
+
+export type CustomTheme = { bg: string; side: string; accent: string; play: string; text: string; radius: number; font: string };
+export const DEFAULT_CUSTOM: CustomTheme = { bg: "#14161b", side: "#1c1f26", accent: "#ff7a45", play: "#ff7a45", text: "#e6e8ee", radius: 10, font: "Segoe UI" };
+export type Background = { path: string; video: boolean; dim: number; blur: number };

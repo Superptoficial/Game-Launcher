@@ -446,6 +446,11 @@ async fn game_deals(state: S<'_>, key: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn wishlist_deals(id: String) -> Result<Value, String> {
+    net::deals_for_id(&id).await
+}
+
+#[tauri::command]
 fn price_history(state: S, id: String) -> Vec<(i64, f64)> {
     state.data.lock().unwrap().price_history.get(&id).cloned().unwrap_or_default()
 }
@@ -1016,7 +1021,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_games, get_running, launch_game, add_custom_game, rename_custom_game, remove_custom_game,
             folder_size, uninstall_game, get_drives, check_update, install_update, app_version,
-            get_daily, free_games, steam_friends, game_deals, price_history, server_status, updates_feed, mod_tools, open_tool, set_background, clear_background, game_folders, add_game_folder, remove_game_folder, export_backup, import_backup, open_folder, open_store_page, open_url,
+            get_daily, free_games, steam_friends, game_deals, wishlist_deals, price_history, server_status, updates_feed, mod_tools, open_tool, set_background, clear_background, game_folders, add_game_folder, remove_game_folder, export_backup, import_backup, open_folder, open_store_page, open_url,
             store_info, steam_news, achievements,
             sgdb_search, sgdb_images, set_art, auto_art,
             get_settings, save_settings, set_tray_favorites,

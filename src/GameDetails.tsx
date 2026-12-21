@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Game, STORE_NAMES, formatAgo, formatPlaytime, formatSize, loadJSON, plainText, saveJSON } from "./types";
+import { Game, Meta, STATUS_LABEL, STORE_NAMES, Status, formatAgo, formatPlaytime, formatSize, loadJSON, plainText, saveJSON } from "./types";
+import { DealInfo, DealsTable } from "./Deals";
 
 type SteamData = {
   short_description?: string;
@@ -23,10 +24,31 @@ type Achievement = { name: string; description?: string; icon: string; achieved:
 const infoCache = new Map<string, StoreInfo | string>();
 const newsCache = new Map<string, News[]>();
 
-export default function GameDetails({ game, running, onBack, onPlay, fav, onFav, onArt, onMenu, toast }: {
+const dealsCache = new Map<string, DealInfo>();
+type Tool = { name: string; path: string };
+let toolsCache: Tool[] | null = null;
+
+export default function GameDetails({ game, running, onBack, onPlay, fav, onFav, onArt, onMenu, toast, meta, setMeta, allTags }: {
   game: Game; running: boolean; onBack: () => void; onPlay: () => void; fav: boolean; onFav: () => void;
   onArt: () => void; onMenu: (x: number, y: number) => void; toast: (m: string) => void;
+  meta: Meta; setMeta: (m: Partial<Meta>) => void; allTags: string[];
 }) {
+  const [deals, setDeals] = useState<DealInfo | undefined>(undefined);
+  const [tools, setTools] = useState<Tool[]>(toolsCache ?? []);
+  const [tagInput, setTagInput] = useState("");
+  const [hoverStar, setHoverStar] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setDeals(dealsCache.get(game.key));
+    if (!dealsCache.has(game.key)) invoke<DealInfo>("game_deals", { key: game.key }).then((d) => { dealsCache.set(game.key, d); if (live) setDeals(d); }).catch(() => live && setDeals(null));
+    if (!toolsCache) invoke<Tool[]>("mod_tools").then((t) => { toolsCache = t; setTools(t); }).catch(() => {});
+    return () => { live = false; };
+  }, [game.key]);
+  const addTag = (t: string) => {
+    const tag = t.trim().toLowerCase().replace(/^#/, "").replace(/\s+/g, "-");
+    if (tag && !(meta.tags ?? []).includes(tag)) setMeta({ tags: [...(meta.tags ?? []), tag] });
+    setTagInput("");
+  };
   const [info, setInfo] = useState<StoreInfo | null>(null);
   const [infoErr, setInfoErr] = useState<string | null>(null);
   const [news, setNews] = useState<News[] | null>(null);
@@ -112,6 +134,20 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
         <div className="stat"><span>Last played</span><b>{formatAgo(game.last_played)}</b></div>
         {ach && ach.length > 0 && <div className="stat"><span>Achievements</span><b>{got} / {ach.length}</b></div>}
         {data?.metacritic && <div className="stat"><span>Metacritic</span><b className="meta">{data.metacritic.score}</b></div>}
+        <div className="stat"><span>Status</span>
+          <select className="status-select" value={meta.status ?? ""} onChange={(e) => setMeta({ status: (e.target.value || undefined) as Status | undefined })}>
+            <option value="">—</option>
+            {(Object.keys(STATUS_LABEL) as Status[]).map((st) => <option key={st} value={st}>{STATUS_LABEL[st]}</option>)}
+          </select>
+        </div>
+        <div className="stat"><span>Your rating</span>
+          <div className="stars" onMouseLeave={() => setHoverStar(0)}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button key={n} className={(hoverStar || meta.rating || 0) >= n ? "star on" : "star"} onMouseEnter={() => setHoverStar(n)}
+                onClick={() => setMeta({ rating: meta.rating === n ? undefined : n })} title={`${n} star${n > 1 ? "s" : ""}`}>★</button>
+            ))}
+          </div>
+        </div>
         <div className="spacer" />
         <button className={fav ? "icon-btn on" : "icon-btn"} onClick={onFav} title="Favorite">★</button>
         <button className="icon-btn" title="Change artwork" onClick={onArt}>🖼</button>
@@ -122,6 +158,14 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
 
       <div className="details-body">
         <div className="col-main">
+          <div className="tag-row">
+            {(meta.tags ?? []).map((t) => (
+              <span key={t} className="tag">#{t}<button onClick={() => setMeta({ tags: (meta.tags ?? []).filter((x) => x !== t) })}>✕</button></span>
+            ))}
+            <input className="tag-input" list="all-tags" placeholder="＋ Add tag" value={tagInput} onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTag(tagInput); } }} onBlur={() => tagInput && addTag(tagInput)} />
+            <datalist id="all-tags">{allTags.filter((t) => !(meta.tags ?? []).includes(t)).map((t) => <option key={t} value={t} />)}</datalist>
+          </div>
           {!info && !infoErr && <p className="msg">Loading store info…</p>}
           {infoErr && <p className="msg">No store info found for this game.</p>}
           {info?.matched && <p className="note">Info from this game's Steam store page.</p>}
@@ -144,6 +188,11 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
           )}
           {achErr === "no_key" && <p className="note">Add a Steam Web API key in Settings to see your achievements.</p>}
           {achErr && achErr !== "no_key" && <p className="note">Achievements: {achErr}</p>}
+
+          <section>
+            <h3>Prices <span className="h-count">every shop, cheapest first</span></h3>
+            {deals === undefined ? <p className="muted">Comparing prices…</p> : <DealsTable info={deals} toast={toast} />}
+          </section>
 
           {!!data?.screenshots?.length && (
             <section>
@@ -217,6 +266,11 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
                 {f.label.startsWith("★") && <button className="x" title="Remove shortcut" onClick={() => invoke("remove_game_folder", { key: game.key, path: f.path }).then(loadFolders)}>✕</button>}
               </div>
             ))}
+            {tools.length > 0 && <>
+              <div className="sub-head">Mod managers on this PC</div>
+              {tools.map((t) => <button key={t.path} className="folder-link" onClick={() => invoke("open_tool", { path: t.path }).catch((e) => toast(String(e)))}><span>🧩</span>{t.name}</button>)}
+            </>}
+            <button className="folder-link" onClick={() => invoke("open_url", { url: `https://www.nexusmods.com/search?keyword=${encodeURIComponent(game.name)}` })}><span>🔎</span>Find mods on Nexus Mods</button>
             <button className="link-btn" onClick={() => invoke<boolean>("add_game_folder", { key: game.key }).then((ok) => { if (ok) loadFolders(); }).catch((e) => toast(String(e)))}>＋ Add a folder (saves, mods…)</button>
           </div>
         </aside>

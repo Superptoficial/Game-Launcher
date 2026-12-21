@@ -150,7 +150,13 @@ pub async fn game_deals(steam_app: Option<&str>, title: &str) -> Result<Value, S
         hit = list.iter().find(|g| g["external"].as_str().map(normalize) == Some(want.clone())).cloned();
     }
     let Some(hit) = hit else { return Ok(Value::Null) };
-    let id = hit["gameID"].as_str().unwrap_or_default().to_string();
+    deals_for_id(hit["gameID"].as_str().unwrap_or_default()).await
+}
+
+pub async fn deals_for_id(id: &str) -> Result<Value, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Bad game id".into());
+    }
     let (info, stores) = (get_json(&format!("https://www.cheapshark.com/api/1.0/games?id={id}"), None).await?, stores().await);
     let mut deals: Vec<Value> = info["deals"]
         .as_array()

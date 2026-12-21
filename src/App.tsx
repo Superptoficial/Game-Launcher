@@ -11,10 +11,12 @@ import Stats from "./Stats";
 import Friends from "./Friends";
 import QuickSearch, { Command } from "./QuickSearch";
 import { Ask, Confirm, ContextMenu, MenuItem } from "./ui";
-import { Collection, Game, STORE_NAMES, STORE_SHORT, formatPlaytime, formatSize, loadJSON, saveJSON } from "./types";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import News from "./News";
+import { Background, Collection, CustomTheme, DEFAULT_CUSTOM, Game, Meta, SMART, STATUS_LABEL, STORE_NAMES, STORE_SHORT, Status, formatPlaytime, formatSize, loadJSON, saveJSON } from "./types";
 
 export type Update = { version: string; current: string; notes: string; url: string; page: string };
-type View = "library" | "details" | "storage" | "wishlist" | "settings" | "free" | "stats" | "friends";
+type View = "library" | "details" | "storage" | "wishlist" | "settings" | "free" | "stats" | "friends" | "news";
 type Sort = "name" | "size" | "playtime" | "recent";
 type Dialog =
   | { kind: "newCollection"; addKey?: string }
@@ -24,7 +26,7 @@ type Dialog =
   | { kind: "deleteCollection"; id: string };
 
 const FILTER_LABEL: Record<string, string> = { all: "All games", favorites: "Favorites", recent: "Recently played", hidden: "Hidden" };
-const THEMES = ["steam", "hydra", "epic", "xbox", "gog", "playnite"];
+const THEMES = ["steam", "hydra", "epic", "xbox", "gog", "playnite", "custom"];
 const arr = (v: unknown): string[] => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 
 export default function App() {
@@ -44,6 +46,9 @@ export default function App() {
     const t = raw.replace(/"/g, "");
     return THEMES.includes(t) ? t : "steam";
   });
+  const [meta, setMeta] = useState<Record<string, Meta>>(() => loadJSON("meta", {}));
+  const [custom, setCustom] = useState<CustomTheme>(() => ({ ...DEFAULT_CUSTOM, ...loadJSON("customTheme", {}) }));
+  const [bg, setBg] = useState<Background | null>(() => loadJSON("background", null));
   const [view, setView] = useState<View>("library");
   const [selected, setSelected] = useState<string | null>(null);
   const [running, setRunning] = useState<string[]>([]);
@@ -77,6 +82,16 @@ export default function App() {
 
   useEffect(() => { document.documentElement.dataset.theme = theme; saveJSON("theme", theme); }, [theme]);
   useEffect(() => saveJSON("favorites", favs), [favs]);
+  useEffect(() => saveJSON("meta", meta), [meta]);
+  useEffect(() => saveJSON("background", bg), [bg]);
+  useEffect(() => {
+    saveJSON("customTheme", custom);
+    const r = document.documentElement.style;
+    const vars: Record<string, string> = { "--c-bg": custom.bg, "--c-side": custom.side, "--c-accent": custom.accent, "--c-play": custom.play, "--c-text": custom.text, "--c-radius": `${custom.radius}px`, "--c-font": `"${custom.font}", "Segoe UI", sans-serif` };
+    for (const [k, v] of Object.entries(vars)) theme === "custom" ? r.setProperty(k, v) : r.removeProperty(k);
+  }, [custom, theme]);
+  const setGameMeta = (key: string, m: Partial<Meta>) => setMeta((all) => ({ ...all, [key]: { ...all[key], ...m } }));
+  const allTags = useMemo(() => [...new Set(Object.values(meta).flatMap((m) => m.tags ?? []))].sort(), [meta]);
   useEffect(() => saveJSON("hidden", hidden), [hidden]);
   useEffect(() => saveJSON("collections", collections), [collections]);
   useEffect(() => saveJSON("sort", sort), [sort]);
@@ -181,8 +196,11 @@ export default function App() {
     if (f === "recent") return !!g.last_played;
     if (f.startsWith("store:")) return g.store === f.slice(6);
     if (f.startsWith("col:")) return !!collections.find((c) => c.id === f.slice(4))?.keys.includes(g.key);
+    if (f.startsWith("smart:")) return !!SMART.find((x) => x.id === f.slice(6))?.test(g, meta[g.key]);
+    if (f.startsWith("status:")) { const st = meta[g.key]?.status; return f === "status:finished" ? st === "finished" || st === "completed" : st === f.slice(7); }
+    if (f.startsWith("tag:")) return !!meta[g.key]?.tags?.includes(f.slice(4));
     return true;
-  }, [hidden, favs, collections]);
+  }, [hidden, favs, collections, meta]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -203,6 +221,9 @@ export default function App() {
   const go = (f: string) => { setFilter(f); setView("library"); };
   const filterLabel = filter.startsWith("store:") ? STORE_NAMES[filter.slice(6)]
     : filter.startsWith("col:") ? collections.find((c) => c.id === filter.slice(4))?.name ?? "Collection"
+    : filter.startsWith("smart:") ? SMART.find((x) => x.id === filter.slice(6))?.label
+    : filter.startsWith("status:") ? (filter === "status:finished" ? "Finished" : STATUS_LABEL[filter.slice(7) as Status])
+    : filter.startsWith("tag:") ? `#${filter.slice(4)}`
     : FILTER_LABEL[filter];
 
   const menuItems = (g: Game): MenuItem[] => [
@@ -214,6 +235,9 @@ export default function App() {
       ...collections.map((c) => ({ label: c.name, checked: c.keys.includes(g.key), onClick: () => toggleInCollection(c.id, g.key) })),
       ...(collections.length ? ["sep" as const] : []),
       { label: "New collection…", onClick: () => setDialog({ kind: "newCollection", addKey: g.key }) },
+    ] },
+    { label: "Set status", sub: [
+      ...(Object.keys(STATUS_LABEL) as Status[]).map((st) => ({ label: STATUS_LABEL[st], checked: meta[g.key]?.status === st, onClick: () => setGameMeta(g.key, { status: meta[g.key]?.status === st ? undefined : st }) })),
     ] },
     { label: hidden.includes(g.key) ? "Unhide" : "Hide from library", onClick: () => toggleHidden(g) },
     "sep",
@@ -229,13 +253,14 @@ export default function App() {
         {g.cover && <img src={g.cover} alt="" loading="lazy" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />}
         <span className="initials">{g.name}</span>
         <span className={`badge ${g.store}`}>{STORE_SHORT[g.store] ?? g.store}</span>
-        {running.includes(g.key) && <span className="running-badge">● Running</span>}
+        {running.includes(g.key) ? <span className="running-badge">● Running</span>
+          : meta[g.key]?.status && <span className={`status-chip ${meta[g.key]!.status}`}>{STATUS_LABEL[meta[g.key]!.status!]}</span>}
         <button className={isFav(g) ? "fav on" : "fav"} onClick={(e) => { e.stopPropagation(); toggleFav(g); }} title="Favorite">★</button>
         <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }} title="Play">▶ Play</button>
       </div>
       <div className="info">
         <span className="name" title={g.name}>{g.name}</span>
-        <span className="sub">{g.playtime_secs ? formatPlaytime(g.playtime_secs) : STORE_NAMES[g.store]}</span>
+        <span className="sub">{g.playtime_secs ? formatPlaytime(g.playtime_secs) : STORE_NAMES[g.store]}{meta[g.key]?.rating ? ` · ${"★".repeat(meta[g.key]!.rating!)}` : ""}</span>
       </div>
     </div>
   );
@@ -248,7 +273,9 @@ export default function App() {
     { id: "free", label: "Free games", icon: "🎁", run: () => setView("free") },
     { id: "stats", label: "Stats", icon: "📊", run: () => setView("stats") },
     { id: "friends", label: "Friends", icon: "👥", run: () => setView("friends") },
+    { id: "news", label: "News & status", icon: "📰", run: () => setView("news") },
     { id: "storage", label: "Storage", icon: "▤", run: () => setView("storage") },
+    ...SMART.map((x) => ({ id: `smart${x.id}`, label: x.label, hint: "Smart collection", icon: "✦", run: () => go(`smart:${x.id}`) })),
     { id: "wish", label: "Wishlist & prices", icon: "♥", run: () => setView("wishlist") },
     { id: "settings", label: "Settings", icon: "⚙", run: () => setView("settings") },
     { id: "random", label: "Pick a random game", icon: "🎲", run: random },
@@ -272,7 +299,15 @@ export default function App() {
   );
 
   return (
-    <div className="app">
+    <div className={bg ? "app has-bg" : "app"}>
+      {bg && (
+        <div className="app-bg" style={{ filter: bg.blur ? `blur(${bg.blur}px)` : undefined }}>
+          {bg.video
+            ? <video src={convertFileSrc(bg.path)} autoPlay muted loop playsInline />
+            : <img src={convertFileSrc(bg.path)} alt="" />}
+          <div className="app-bg-dim" style={{ background: `rgba(0,0,0,${bg.dim / 100})` }} />
+        </div>
+      )}
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">▶</span>Game Launcher</div>
         <input className="search" placeholder="Search          Ctrl+K" value={query} onChange={(e) => { setQuery(e.target.value); setView("library"); }} />
@@ -292,11 +327,20 @@ export default function App() {
               {navBtn(`col:${c.id}`, c.name, c.keys.filter((k) => games.some((g) => g.key === k) && !hidden.includes(k)).length, "collection")}
             </div>
           ))}
+          <div className="nav-group">Progress</div>
+          {(["playing", "backlog", "finished", "dropped"] as Status[]).map((st) => navBtn(`status:${st}`, st === "finished" ? "Finished" : STATUS_LABEL[st], count(`status:${st}`), `st-${st}`))}
+          <div className="nav-group">Smart collections</div>
+          {SMART.map((x) => navBtn(`smart:${x.id}`, x.label, count(`smart:${x.id}`), "smart"))}
+          {allTags.length > 0 && <>
+            <div className="nav-group">Tags</div>
+            {allTags.map((t) => navBtn(`tag:${t}`, `#${t}`, count(`tag:${t}`), "tag"))}
+          </>}
           {hidden.length > 0 && navBtn("hidden", "Hidden", count("hidden"), "hidden")}
           <div className="nav-group">Tools</div>
           {toolBtn("free", "Free games", "🎁")}
           {toolBtn("stats", "Stats", "📊")}
           {toolBtn("friends", "Friends", "👥")}
+          {toolBtn("news", "News & status", "📰")}
           {toolBtn("storage", "Storage", "▤")}
           {toolBtn("wishlist", "Wishlist & prices", "♥")}
           {toolBtn("settings", "Settings", "⚙")}
@@ -325,7 +369,8 @@ export default function App() {
         {view === "details" && selectedGame ? (
           <GameDetails game={selectedGame} running={running.includes(selectedGame.key)} onBack={() => setView("library")} onPlay={() => play(selectedGame)}
             fav={isFav(selectedGame)} onFav={() => toggleFav(selectedGame)} onArt={() => setArtFor(selectedGame)}
-            onMenu={(x, y) => setMenu({ x, y, game: selectedGame })} toast={toast} />
+            onMenu={(x, y) => setMenu({ x, y, game: selectedGame })} toast={toast}
+            meta={meta[selectedGame.key] ?? {}} setMeta={(m) => setGameMeta(selectedGame.key, m)} allTags={allTags} />
         ) : view === "storage" ? (
           <Storage games={visible} toast={toast} onOpen={open} />
         ) : view === "free" ? (
@@ -334,12 +379,15 @@ export default function App() {
           <Stats games={visible} onOpen={open} />
         ) : view === "friends" ? (
           <Friends toast={toast} goSettings={() => setView("settings")} />
+        ) : view === "news" ? (
+          <News games={visible} toast={toast} onOpen={open} />
         ) : view === "wishlist" ? (
           <Wishlist toast={toast} />
         ) : view === "settings" ? (
           <SettingsView theme={theme} themes={THEMES} setTheme={setTheme} toast={toast}
             onSaved={() => { saveJSON("artTried", []); fillArt(games); }}
-            onUpdate={(u) => setUpdate(u)} onInstall={installUpdate} />
+            onUpdate={(u) => setUpdate(u)} onInstall={installUpdate}
+            custom={custom} setCustom={setCustom} bg={bg} setBg={setBg} />
         ) : (
           <div className="library">
             {filter === "all" && !query && recent.length > 0 && (

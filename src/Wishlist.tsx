@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { DealInfo, DealsTable, PriceChart, money } from "./Deals";
 
 type Result = { id: string; title: string; thumb: string; cheapest: string };
 type Item = {
@@ -7,7 +8,6 @@ type Item = {
   price: number | null; retail: number | null; store: string | null; deal_id: string | null; notified: boolean;
 };
 
-const money = (n: number | null | undefined) => (n == null ? "—" : n === 0 ? "Free" : `$${n.toFixed(2)}`);
 
 export default function Wishlist({ toast }: { toast: (m: string) => void }) {
   const [items, setItems] = useState<Item[]>([]);
@@ -15,6 +15,15 @@ export default function Wishlist({ toast }: { toast: (m: string) => void }) {
   const [results, setResults] = useState<Result[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [deals, setDeals] = useState<Record<string, DealInfo>>({});
+  const [hist, setHist] = useState<Record<string, [number, number][]>>({});
+  const expand = (id: string) => {
+    if (open === id) return setOpen(null);
+    setOpen(id);
+    invoke<DealInfo>("wishlist_deals", { id }).then((d) => setDeals((m) => ({ ...m, [id]: d }))).catch((e) => toast(String(e)));
+    invoke<[number, number][]>("price_history", { id }).then((h) => setHist((m) => ({ ...m, [id]: h })));
+  };
 
   const check = async () => {
     setChecking(true);
@@ -81,7 +90,8 @@ export default function Wishlist({ toast }: { toast: (m: string) => void }) {
           const hit = i.price != null && i.price <= i.target;
           const off = i.price != null && i.retail ? Math.round((1 - i.price / i.retail) * 100) : 0;
           return (
-            <div key={i.id} className={hit ? "wish hit" : "wish"}>
+            <div key={i.id} className="wish-wrap">
+            <div className={hit ? "wish hit" : "wish"}>
               <img src={i.thumb} alt="" onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
               <div className="wish-main">
                 <b>{i.title}</b>
@@ -97,7 +107,21 @@ export default function Wishlist({ toast }: { toast: (m: string) => void }) {
                   onBlur={async (e) => { const v = parseFloat(e.target.value); if (!isNaN(v) && v !== i.target) setItems(await invoke<Item[]>("wishlist_set_target", { id: i.id, target: v })); }} />
               </label>
               {i.deal_id && <button className="btn primary" onClick={() => invoke("open_url", { url: `https://www.cheapshark.com/redirect?dealID=${i.deal_id}` })}>View deal</button>}
+              <button className="btn" onClick={() => expand(i.id)}>{open === i.id ? "Hide prices" : "Compare prices"}</button>
               <button className="icon-btn" title="Remove" onClick={async () => setItems(await invoke<Item[]>("wishlist_remove", { id: i.id }))}>✕</button>
+            </div>
+            {open === i.id && (
+              <div className="wish-expand">
+                <div>
+                  <h4>All shops</h4>
+                  {deals[i.id] === undefined ? <p className="muted">Loading…</p> : <DealsTable info={deals[i.id]} toast={toast} />}
+                </div>
+                <div>
+                  <h4>Price history</h4>
+                  <PriceChart points={hist[i.id] ?? []} />
+                </div>
+              </div>
+            )}
             </div>
           );
         })}
