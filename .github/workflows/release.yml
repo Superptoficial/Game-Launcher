@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm install
+      - run: npx tauri build
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Game Launcher ${{ github.ref_name }}
+          body: |
+            One launcher for all your PC games.
+
+            **Download `Game.Launcher_*_x64-setup.exe`** below and run it. (The `.msi` is the same app for IT-style installs.)
+
+            ### What's in it
+            - Finds Steam, Epic Games, GOG, Ubisoft Connect, Battle.net, EA app and Xbox / Game Pass games, plus any .exe you add
+            - Playtime tracking, "Continue playing", favorites, collections and hidden games
+            - Game pages with description, screenshots, news, system requirements and Steam achievements
+            - Custom artwork from SteamGridDB
+            - Big screen mode with controller support, random game picker
+            - Storage view, wishlist with price alerts
+            - Tray icon, close to tray, start with Windows
+            - Themes: Steam, Hydra, Epic Games, Xbox, GOG Galaxy, Playnite
+
+            Windows may show a SmartScreen warning because the installer isn't code-signed. Click **More info → Run anyway**.
+          files: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
