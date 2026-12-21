@@ -13,6 +13,12 @@ struct Manifest {
     #[serde(default)]
     b_is_incomplete_install: bool,
     #[serde(default)]
+    install_location: Option<String>,
+    #[serde(default)]
+    install_size: Option<u64>,
+    #[serde(default)]
+    app_version_string: Option<String>,
+    #[serde(default)]
     app_categories: Vec<String>,
 }
 
@@ -28,6 +34,9 @@ pub fn parse_manifest(text: &str) -> Option<Game> {
         return None;
     }
     Some(Game {
+        install_path: m.install_location,
+        size_bytes: m.install_size,
+        version: m.app_version_string,
         launch_url: format!(
             "com.epicgames.launcher://apps/{}%3A{}%3A{}?action=launch&silent=true",
             m.catalog_namespace, m.catalog_item_id, m.app_name

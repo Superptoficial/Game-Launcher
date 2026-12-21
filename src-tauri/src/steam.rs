@@ -61,6 +61,9 @@ pub fn parse_manifest(text: &str) -> Option<Game> {
         return None;
     }
     Some(Game {
+        install_path: get("installdir"),
+        size_bytes: get("sizeondisk").and_then(|v| v.parse().ok()),
+        version: get("buildid"),
         launch_url: format!("steam://rungameid/{id}"),
         cover: Some(format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/library_600x900.jpg")),
         id,
@@ -77,7 +80,8 @@ pub fn scan() -> Vec<Game> {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with("appmanifest_") && name.ends_with(".acf") {
-                if let Some(g) = fs::read_to_string(e.path()).ok().and_then(|t| parse_manifest(&t)) {
+                if let Some(mut g) = fs::read_to_string(e.path()).ok().and_then(|t| parse_manifest(&t)) {
+                    g.install_path = g.install_path.map(|d| lib.join("steamapps").join("common").join(d).to_string_lossy().to_string());
                     if !games.iter().any(|x: &Game| x.id == g.id) {
                         games.push(g);
                     }
