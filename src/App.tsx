@@ -73,14 +73,6 @@ export default function App() {
             <span className="count">{count(f)}</span>
           </button>
         ))}
-        {favs.size > 0 && <>
-          <div className="nav-group">Favorites</div>
-          <div className="fav-list">
-            {games.filter((g) => favs.has(key(g))).map((g) => (
-              <button key={key(g)} className={selected && key(selected) === key(g) ? "fav-item active" : "fav-item"} onClick={() => setSelected(g)}>{g.name}</button>
-            ))}
-          </div>
-        </>}
         <div className="sidebar-foot">
           <span>{games.length} games · {formatSize(totalSize)}</span>
           <button className="refresh" onClick={refresh} disabled={loading} title="Rescan library">{loading ? "…" : "⟳"}</button>
@@ -118,7 +110,7 @@ export default function App() {
                     <span className="initials">{g.name}</span>
                     <span className={`badge ${g.store}`}>{g.store === "steam" ? "Steam" : "Epic"}</span>
                     <button className={favs.has(key(g)) ? "fav on" : "fav"} onClick={(e) => { e.stopPropagation(); toggleFav(g); }} title="Favorite">★</button>
-                    <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }} title="Play">▶</button>
+                    <button className="quick-play" onClick={(e) => { e.stopPropagation(); play(g); }} title="Play">▶ Play</button>
                   </div>
                   <div className="info"><span className="name" title={g.name}>{g.name}</span></div>
                 </div>
