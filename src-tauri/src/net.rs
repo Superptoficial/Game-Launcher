@@ -151,3 +151,40 @@ pub async fn best_prices(ids: &[String]) -> Result<Vec<(String, Price)>, String>
     }
     Ok(out)
 }
+
+// ---------------- Free games (GamerPower) ----------------
+
+pub async fn free_games() -> Result<Value, String> {
+    let json = get_json("https://www.gamerpower.com/api/giveaways?platform=epic-games-store.steam.gog&type=game&sort-by=date", None).await?;
+    let list: Vec<Value> = json
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| json!({
+            "id": g["id"], "title": g["title"], "image": g["image"], "worth": g["worth"],
+            "platforms": g["platforms"], "end": g["end_date"], "url": g["open_giveaway_url"], "description": g["description"],
+        }))
+        .collect();
+    Ok(Value::Array(list))
+}
+
+// ---------------- Steam friends ----------------
+
+pub async fn steam_friends(key: &str, steam_id: &str) -> Result<Value, String> {
+    let friends = get_json(&format!("https://api.steampowered.com/ISteamUser/GetFriendList/v1/?key={key}&steamid={steam_id}&relationship=friend"), None)
+        .await
+        .map_err(|e| if e.contains("401") || e.contains("403") { "Your Steam friends list must be public".to_string() } else { e })?;
+    let ids: Vec<String> = friends["friendslist"]["friends"].as_array().cloned().unwrap_or_default().iter().filter_map(|f| f["steamid"].as_str().map(String::from)).collect();
+    let mut out = Vec::new();
+    for chunk in ids.chunks(100) {
+        let json = get_json(&format!("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key={key}&steamids={}", chunk.join(",")), None).await?;
+        for p in json["response"]["players"].as_array().cloned().unwrap_or_default() {
+            out.push(json!({
+                "id": p["steamid"], "name": p["personaname"], "avatar": p["avatarmedium"], "state": p["personastate"],
+                "game": p["gameextrainfo"], "game_id": p["gameid"], "last_online": p["lastlogoff"], "url": p["profileurl"],
+            }));
+        }
+    }
+    Ok(Value::Array(out))
+}

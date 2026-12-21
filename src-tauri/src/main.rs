@@ -7,7 +7,7 @@ mod others;
 mod playtime;
 mod steam;
 
-use data::{now, Art, CustomGame, Data, Settings, WishItem};
+use data::{now, today, Art, CustomGame, Data, Folder, Settings, WishItem};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -254,6 +254,186 @@ fn open_url(url: String) -> Result<(), String> {
         return Err("Only https links can be opened".into());
     }
     open::that_detached(&url).map_err(|e| e.to_string())
+}
+
+// ---------------- Stats, free games, friends ----------------
+
+#[tauri::command]
+fn get_daily(state: S) -> Value {
+    let mut d = state.data.lock().unwrap();
+    let cutoff = today() - 400;
+    d.daily.retain(|day, _| *day >= cutoff);
+    json!({ "today": today(), "days": d.daily })
+}
+
+#[tauri::command]
+async fn free_games() -> Result<Value, String> {
+    net::free_games().await
+}
+
+#[tauri::command]
+async fn steam_friends(state: S<'_>) -> Result<Value, String> {
+    let key = state.data.lock().unwrap().settings.steam_api_key.clone();
+    if key.is_empty() {
+        return Err("no_key".into());
+    }
+    let steam_id = steam::current_steam_id().ok_or("Couldn't find your Steam account on this PC")?;
+    net::steam_friends(&key, &steam_id).await
+}
+
+// ---------------- Save / mod / config folders ----------------
+
+fn clean_name(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, '™' | '®' | '©' | ':' | '?' | '*' | '"' | '<' | '>' | '|' | '/' | '\\')).collect::<String>().trim().to_string()
+}
+
+/// Known save/mod/config folders that exist for this game, plus the ones the user added.
+#[tauri::command]
+fn game_folders(state: S, key: String) -> Result<Vec<Folder>, String> {
+    let g = find(&state, &key)?;
+    let mut out: Vec<Folder> = Vec::new();
+    let mut push = |label: &str, p: std::path::PathBuf| {
+        let path = p.to_string_lossy().to_string();
+        if p.is_dir() && !out.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
+            out.push(Folder { label: label.into(), path });
+        }
+    };
+    let mut names = vec![clean_name(&g.name)];
+    if let Some(dir) = g.install_path.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().to_string()) {
+        if !names.contains(&dir) {
+            names.push(dir);
+        }
+    }
+    let env = |k: &str| std::env::var(k).ok().map(std::path::PathBuf::from);
+    let home = env("USERPROFILE");
+    for n in &names {
+        if n.is_empty() {
+            continue;
+        }
+        if let Some(h) = &home {
+            push("Saves (My Games)", h.join("Documents").join("My Games").join(n));
+            push("Saves (Saved Games)", h.join("Saved Games").join(n));
+            push("Documents folder", h.join("Documents").join(n));
+            push("Config (LocalLow)", h.join("AppData").join("LocalLow").join(n));
+        }
+        if let Some(p) = env("APPDATA") { push("Config (AppData)", p.join(n)); }
+        if let Some(p) = env("LOCALAPPDATA") { push("Config (Local AppData)", p.join(n)); }
+    }
+    if let Some(inst) = g.install_path.as_deref().map(Path::new) {
+        for (label, sub) in [("Mods", "Mods"), ("Mods", "mods"), ("BepInEx (mods)", "BepInEx"), ("Plugins", "plugins")] {
+            push(label, inst.join(sub));
+        }
+    }
+    if g.store == "steam" {
+        if let (Some(root), Some(id)) = (steam::root(), steam::current_steam_id()) {
+            if let Ok(id64) = id.parse::<u64>() {
+                let account = id64.saturating_sub(76561197960265728);
+                push("Steam Cloud saves", root.join("userdata").join(account.to_string()).join(&g.id));
+            }
+        }
+        if let Some(lib) = g.install_path.as_deref().and_then(|p| Path::new(p).parent()).and_then(|p| p.parent()) {
+            push("Steam Workshop", lib.join("workshop").join("content").join(&g.id));
+        }
+    }
+    let custom = state.data.lock().unwrap().folders.get(&key).cloned().unwrap_or_default();
+    for f in custom {
+        if !out.iter().any(|x| x.path.eq_ignore_ascii_case(&f.path)) {
+            out.push(Folder { label: format!("★ {}", f.label), path: f.path });
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn add_game_folder(app: AppHandle, state: S<'_>, key: String) -> Result<bool, String> {
+    let Some(dir) = app.dialog().file().set_title("Choose a folder for this game").blocking_pick_folder() else {
+        return Ok(false);
+    };
+    let path = dir.into_path().map_err(|e| e.to_string())?;
+    let label = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Folder".into());
+    let mut d = state.data.lock().unwrap();
+    d.folders.entry(key).or_default().push(Folder { label, path: path.to_string_lossy().to_string() });
+    d.save();
+    Ok(true)
+}
+
+#[tauri::command]
+fn remove_game_folder(state: S, key: String, path: String) {
+    let mut d = state.data.lock().unwrap();
+    if let Some(list) = d.folders.get_mut(&key) {
+        list.retain(|f| f.path != path);
+    }
+    d.save();
+}
+
+// ---------------- Backup ----------------
+
+/// Saves playtime, custom games, art, wishlist, folders and the UI's local data to one JSON file.
+#[tauri::command]
+async fn export_backup(app: AppHandle, state: S<'_>, local: Value) -> Result<bool, String> {
+    let Some(file) = app.dialog().file().add_filter("Backup", &["json"]).set_file_name("game-launcher-backup.json").blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let text = {
+        let d = state.data.lock().unwrap();
+        let mut settings = serde_json::to_value(&d.settings).unwrap_or(Value::Null);
+        // API keys stay on this PC.
+        settings["sgdb_key"] = json!("");
+        settings["steam_api_key"] = json!("");
+        serde_json::to_string_pretty(&json!({
+            "app": "game-launcher", "backup_version": 1, "created": now(),
+            "local": local,
+            "data": {
+                "playtime": d.playtime, "last_played": d.last_played, "daily": d.daily, "custom_games": d.custom_games,
+                "art": d.art, "wishlist": d.wishlist, "folders": d.folders, "tray_favorites": d.tray_favorites, "settings": settings,
+            }
+        }))
+        .map_err(|e| e.to_string())?
+    };
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Restores a backup file. Returns the UI's local data so the front end can put it back.
+#[tauri::command]
+async fn import_backup(app: AppHandle, state: S<'_>) -> Result<Option<Value>, String> {
+    let Some(file) = app.dialog().file().add_filter("Backup", &["json"]).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|_| "That file isn't a Game Launcher backup")?;
+    if v["app"] != "game-launcher" {
+        return Err("That file isn't a Game Launcher backup".into());
+    }
+    let b = &v["data"];
+    let take = |k: &str| b[k].clone();
+    {
+        let mut d = state.data.lock().unwrap();
+        macro_rules! restore {
+            ($field:ident) => {
+                if let Ok(x) = serde_json::from_value(take(stringify!($field))) {
+                    d.$field = x;
+                }
+            };
+        }
+        restore!(playtime);
+        restore!(last_played);
+        restore!(daily);
+        restore!(custom_games);
+        restore!(art);
+        restore!(wishlist);
+        restore!(folders);
+        restore!(tray_favorites);
+        if let Ok(mut s) = serde_json::from_value::<Settings>(take("settings")) {
+            // Keep this PC's API keys.
+            s.sgdb_key = d.settings.sgdb_key.clone();
+            s.steam_api_key = d.settings.steam_api_key.clone();
+            d.settings = s;
+        }
+        d.save();
+    }
+    Ok(Some(v["local"].clone()))
 }
 
 // ---------------- Drives ----------------
@@ -667,7 +847,9 @@ fn main() {
                     let running = playtime::running(&sys, &tracked);
                     if !running.is_empty() {
                         let mut d = state.data.lock().unwrap();
+                        let day = today();
                         for k in &running {
+                            *d.daily.entry(day).or_default().entry(k.clone()).or_default() += 10;
                             *d.playtime.entry(k.clone()).or_default() += 10;
                             d.last_played.insert(k.clone(), now());
                         }
@@ -712,7 +894,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_games, get_running, launch_game, add_custom_game, rename_custom_game, remove_custom_game,
-            folder_size, uninstall_game, get_drives, check_update, install_update, app_version, open_folder, open_store_page, open_url,
+            folder_size, uninstall_game, get_drives, check_update, install_update, app_version,
+            get_daily, free_games, steam_friends, game_folders, add_game_folder, remove_game_folder, export_backup, import_backup, open_folder, open_store_page, open_url,
             store_info, steam_news, achievements,
             sgdb_search, sgdb_images, set_art, auto_art,
             get_settings, save_settings, set_tray_favorites,

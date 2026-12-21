@@ -49,9 +49,19 @@ pub struct WishItem {
     pub notified: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Folder {
+    pub label: String,
+    pub path: String,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Data {
+    /// Seconds played per game, per day (days since 1970-01-01).
+    pub daily: HashMap<i64, HashMap<String, u64>>,
+    /// Folder shortcuts the user added to a game (saves, mods, configs).
+    pub folders: HashMap<String, Vec<Folder>>,
     pub playtime: HashMap<String, u64>,
     pub last_played: HashMap<String, i64>,
     pub custom_games: Vec<CustomGame>,
@@ -82,6 +92,10 @@ impl Data {
             }
         }
     }
+}
+
+pub fn today() -> i64 {
+    now().div_euclid(86_400)
 }
 
 pub fn now() -> i64 {
