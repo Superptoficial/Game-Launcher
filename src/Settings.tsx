@@ -1,12 +1,24 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { Update } from "./App";
 
-type Settings = { sgdb_key: string; steam_api_key: string; minimize_to_tray: boolean; price_alerts: boolean };
+type Settings = { sgdb_key: string; steam_api_key: string; minimize_to_tray: boolean; price_alerts: boolean; no_update_check: boolean };
 const THEME_NAMES: Record<string, string> = { steam: "Steam", hydra: "Hydra", epic: "Epic Games", xbox: "Xbox", gog: "GOG Galaxy", playnite: "Playnite" };
 
-export default function SettingsView({ theme, themes, setTheme, toast, onSaved }: {
+export default function SettingsView({ theme, themes, setTheme, toast, onSaved, onUpdate, onInstall }: {
   theme: string; themes: string[]; setTheme: (t: string) => void; toast: (m: string) => void; onSaved: () => void;
+  onUpdate: (u: Update | null) => void; onInstall: (u: Update) => void;
 }) {
+  const [version, setVersion] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [found, setFound] = useState<Update | null | undefined>(undefined);
+  useEffect(() => { invoke<string>("app_version").then(setVersion).catch(() => {}); }, []);
+  const checkNow = async () => {
+    setChecking(true);
+    try { const u = await invoke<Update | null>("check_update"); setFound(u); onUpdate(u); }
+    catch (e) { toast(`Couldn't check for updates: ${e}`); }
+    finally { setChecking(false); }
+  };
   const [s, setS] = useState<Settings | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [steamId, setSteamId] = useState<string | null>(null);
@@ -56,6 +68,18 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved }
           <span><b>Close to tray</b><small>The ✕ button hides the window instead of quitting. Right-click the tray icon to launch favorites or quit.</small></span></label>
         <label className="check"><input type="checkbox" checked={s.price_alerts} onChange={(e) => set("price_alerts", e.target.checked)} />
           <span><b>Price alerts</b><small>Checks wishlist prices every 6 hours and notifies you when a game hits your target.</small></span></label>
+      </section>
+
+      <section className="set-group">
+        <h3>Updates</h3>
+        <div className="update-row">
+          <span>Game Launcher {version}</span>
+          <button className="btn" onClick={checkNow} disabled={checking}>{checking ? "Checking…" : "Check for updates"}</button>
+          {found === null && <span className="muted">You're up to date.</span>}
+          {found && <><span className="muted">Version {found.version} is available.</span><button className="btn primary" onClick={() => onInstall(found)}>Update now</button></>}
+        </div>
+        <label className="check"><input type="checkbox" checked={!s.no_update_check} onChange={(e) => set("no_update_check", !e.target.checked)} />
+          <span><b>Check for updates on startup</b><small>Shows a notice when a new version is released on GitHub. Nothing installs without your click.</small></span></label>
       </section>
 
       <section className="set-group">

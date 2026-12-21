@@ -10,6 +10,8 @@ pub struct Settings {
     pub steam_api_key: String,
     pub minimize_to_tray: bool,
     pub price_alerts: bool,
+    /// Turns off the automatic update check on startup.
+    pub no_update_check: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

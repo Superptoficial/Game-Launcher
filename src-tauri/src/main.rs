@@ -256,6 +256,102 @@ fn open_url(url: String) -> Result<(), String> {
     open::that_detached(&url).map_err(|e| e.to_string())
 }
 
+// ---------------- Drives ----------------
+
+#[derive(Serialize)]
+struct Drive {
+    letter: String,
+    name: String,
+    total: u64,
+    free: u64,
+}
+
+#[tauri::command]
+fn get_drives() -> Vec<Drive> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let mut out: Vec<Drive> = disks
+        .list()
+        .iter()
+        .filter_map(|d| {
+            let mount = d.mount_point().to_string_lossy().to_string();
+            let letter = mount.chars().next().filter(|c| c.is_ascii_alphabetic())?.to_ascii_uppercase();
+            Some(Drive { letter: format!("{letter}:"), name: d.name().to_string_lossy().to_string(), total: d.total_space(), free: d.available_space() })
+        })
+        .collect();
+    out.sort_by(|a, b| a.letter.cmp(&b.letter));
+    out.dedup_by(|a, b| a.letter == b.letter);
+    out
+}
+
+// ---------------- Updates ----------------
+
+const REPO: &str = "Superptoficial/Game-Launcher";
+
+fn version_tuple(v: &str) -> (u64, u64, u64) {
+    let mut p = v.trim_start_matches('v').split(['.', '-']).map(|x| x.parse::<u64>().unwrap_or(0));
+    (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0))
+}
+
+/// Looks for a newer release on GitHub. Returns null when up to date.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Value, String> {
+    let current = app.package_info().version.to_string();
+    let res = reqwest::Client::builder()
+        .user_agent("GameLauncher-updater")
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if res.status().as_u16() == 404 {
+        return Ok(Value::Null);
+    }
+    let rel: Value = res.json().await.map_err(|e| e.to_string())?;
+    let tag = rel["tag_name"].as_str().unwrap_or_default().to_string();
+    if version_tuple(&tag) <= version_tuple(&current) {
+        return Ok(Value::Null);
+    }
+    let url = rel["assets"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.ends_with("-setup.exe"))))
+        .and_then(|x| x["browser_download_url"].as_str())
+        .ok_or("The new release has no installer yet")?;
+    Ok(json!({ "version": tag.trim_start_matches('v'), "current": current, "notes": rel["body"], "url": url, "page": rel["html_url"] }))
+}
+
+/// Downloads the new installer and runs it; the app closes so it can be replaced.
+#[tauri::command]
+async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    if !url.starts_with(&prefix) || !url.ends_with("-setup.exe") {
+        return Err("Unexpected download link".into());
+    }
+    let bytes = reqwest::Client::builder()
+        .user_agent("GameLauncher-updater")
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(&url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    let path = std::env::temp_dir().join("GameLauncher-update-setup.exe");
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    // /P = passive install (progress bar, no questions), /R = reopen the app afterwards.
+    std::process::Command::new(&path).args(["/P", "/R"]).spawn().map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 // ---------------- Store info, news, achievements ----------------
 
 fn digits(id: &str) -> Result<(), String> {
@@ -616,7 +712,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_games, get_running, launch_game, add_custom_game, rename_custom_game, remove_custom_game,
-            folder_size, uninstall_game, open_folder, open_store_page, open_url,
+            folder_size, uninstall_game, get_drives, check_update, install_update, app_version, open_folder, open_store_page, open_url,
             store_info, steam_news, achievements,
             sgdb_search, sgdb_images, set_art, auto_art,
             get_settings, save_settings, set_tray_favorites,

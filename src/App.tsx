@@ -9,6 +9,7 @@ import BigPicture from "./BigPicture";
 import { Ask, Confirm, ContextMenu, MenuItem } from "./ui";
 import { Collection, Game, STORE_NAMES, STORE_SHORT, formatPlaytime, formatSize, loadJSON, saveJSON } from "./types";
 
+export type Update = { version: string; current: string; notes: string; url: string; page: string };
 type View = "library" | "details" | "storage" | "wishlist" | "settings";
 type Sort = "name" | "size" | "playtime" | "recent";
 type Dialog =
@@ -48,6 +49,8 @@ export default function App() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [artFor, setArtFor] = useState<Game | null>(null);
   const [bigPicture, setBigPicture] = useState(false);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [installing, setInstalling] = useState(false);
   const toastTimer = useRef<number>();
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [view, selected, filter]);
@@ -72,6 +75,23 @@ export default function App() {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+
+  // Check GitHub for a newer version a few seconds after start.
+  useEffect(() => {
+    const t = window.setTimeout(async () => {
+      try {
+        const r = await invoke<{ settings: { no_update_check: boolean } }>("get_settings");
+        if (!r.settings.no_update_check) setUpdate(await invoke<Update | null>("check_update"));
+      } catch { /* offline */ }
+    }, 4000);
+    return () => window.clearTimeout(t);
+  }, []);
+  const installUpdate = async (u: Update) => {
+    setInstalling(true);
+    toast(`Downloading version ${u.version}…`);
+    try { await invoke("install_update", { url: u.url }); }
+    catch (e) { setInstalling(false); toast(`Update failed: ${e}`); }
+  };
 
   // Fill in missing artwork from SteamGridDB (once per game) when a key is set.
   const artRun = useRef(0);
@@ -247,6 +267,17 @@ export default function App() {
           {toolBtn("wishlist", "Wishlist & prices", "♥")}
           {toolBtn("settings", "Settings", "⚙")}
         </div>
+        {update && (
+          <div className="update-box">
+            <b>Update available</b>
+            <span>Version {update.version} is out (you have {update.current}).</span>
+            <div className="update-actions">
+              <button className="btn primary" disabled={installing} onClick={() => installUpdate(update)}>{installing ? "Installing…" : "Update now"}</button>
+              <button className="btn" onClick={() => invoke("open_url", { url: update.page })}>What's new</button>
+              <button className="x" title="Later" onClick={() => setUpdate(null)}>✕</button>
+            </div>
+          </div>
+        )}
         <div className="sidebar-foot">
           <span title={`${visible.length} games · ${formatSize(totalSize)}`}>{visible.length} games · {formatSize(totalSize)}</span>
           <button className="refresh" onClick={addGame} title="Add a game (.exe)">＋</button>
@@ -267,7 +298,8 @@ export default function App() {
           <Wishlist toast={toast} />
         ) : view === "settings" ? (
           <SettingsView theme={theme} themes={THEMES} setTheme={setTheme} toast={toast}
-            onSaved={() => { saveJSON("artTried", []); fillArt(games); }} />
+            onSaved={() => { saveJSON("artTried", []); fillArt(games); }}
+            onUpdate={(u) => setUpdate(u)} onInstall={installUpdate} />
         ) : (
           <div className="library">
             {filter === "all" && !query && recent.length > 0 && (
