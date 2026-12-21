@@ -6,11 +6,15 @@ import Storage from "./Storage";
 import Wishlist from "./Wishlist";
 import SettingsView from "./Settings";
 import BigPicture from "./BigPicture";
+import FreeGames from "./FreeGames";
+import Stats from "./Stats";
+import Friends from "./Friends";
+import QuickSearch, { Command } from "./QuickSearch";
 import { Ask, Confirm, ContextMenu, MenuItem } from "./ui";
 import { Collection, Game, STORE_NAMES, STORE_SHORT, formatPlaytime, formatSize, loadJSON, saveJSON } from "./types";
 
 export type Update = { version: string; current: string; notes: string; url: string; page: string };
-type View = "library" | "details" | "storage" | "wishlist" | "settings";
+type View = "library" | "details" | "storage" | "wishlist" | "settings" | "free" | "stats" | "friends";
 type Sort = "name" | "size" | "playtime" | "recent";
 type Dialog =
   | { kind: "newCollection"; addKey?: string }
@@ -51,6 +55,16 @@ export default function App() {
   const [bigPicture, setBigPicture] = useState(false);
   const [update, setUpdate] = useState<Update | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [quick, setQuick] = useState(false);
+
+  // Ctrl+K opens quick search from anywhere.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setQuick((v) => !v); }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
   const toastTimer = useRef<number>();
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [view, selected, filter]);
@@ -226,6 +240,23 @@ export default function App() {
     </div>
   );
 
+  const commands: Command[] = [
+    { id: "lib", label: "Library", icon: "▦", run: () => go("all") },
+    { id: "fav", label: "Favorites", icon: "★", run: () => go("favorites") },
+    { id: "recent", label: "Recently played", icon: "🕘", run: () => go("recent") },
+    ...collections.map((c) => ({ id: `col${c.id}`, label: c.name, hint: "Collection", icon: "▢", run: () => go(`col:${c.id}`) })),
+    { id: "free", label: "Free games", icon: "🎁", run: () => setView("free") },
+    { id: "stats", label: "Stats", icon: "📊", run: () => setView("stats") },
+    { id: "friends", label: "Friends", icon: "👥", run: () => setView("friends") },
+    { id: "storage", label: "Storage", icon: "▤", run: () => setView("storage") },
+    { id: "wish", label: "Wishlist & prices", icon: "♥", run: () => setView("wishlist") },
+    { id: "settings", label: "Settings", icon: "⚙", run: () => setView("settings") },
+    { id: "random", label: "Pick a random game", icon: "🎲", run: random },
+    { id: "big", label: "Big screen mode", icon: "🎮", run: () => setBigPicture(true) },
+    { id: "add", label: "Add a game (.exe)", icon: "＋", run: addGame },
+    { id: "rescan", label: "Rescan library", icon: "⟳", run: refresh },
+  ];
+
   const navBtn = (f: string, label: string, n: number, dot?: string) => (
     <button key={f} className={filter === f && view === "library" ? "nav active" : "nav"} onClick={() => go(f)}>
       <span className={`dot ${dot ?? f}`} />
@@ -244,7 +275,7 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">▶</span>Game Launcher</div>
-        <input className="search" placeholder="Search" value={query} onChange={(e) => { setQuery(e.target.value); setView("library"); }} />
+        <input className="search" placeholder="Search          Ctrl+K" value={query} onChange={(e) => { setQuery(e.target.value); setView("library"); }} />
         <div className="side-scroll">
           <div className="nav-group">Library</div>
           {["all", "favorites", "recent"].map((f) => navBtn(f, FILTER_LABEL[f], count(f)))}
@@ -263,6 +294,9 @@ export default function App() {
           ))}
           {hidden.length > 0 && navBtn("hidden", "Hidden", count("hidden"), "hidden")}
           <div className="nav-group">Tools</div>
+          {toolBtn("free", "Free games", "🎁")}
+          {toolBtn("stats", "Stats", "📊")}
+          {toolBtn("friends", "Friends", "👥")}
           {toolBtn("storage", "Storage", "▤")}
           {toolBtn("wishlist", "Wishlist & prices", "♥")}
           {toolBtn("settings", "Settings", "⚙")}
@@ -294,6 +328,12 @@ export default function App() {
             onMenu={(x, y) => setMenu({ x, y, game: selectedGame })} toast={toast} />
         ) : view === "storage" ? (
           <Storage games={visible} toast={toast} onOpen={open} />
+        ) : view === "free" ? (
+          <FreeGames toast={toast} />
+        ) : view === "stats" ? (
+          <Stats games={visible} onOpen={open} />
+        ) : view === "friends" ? (
+          <Friends toast={toast} goSettings={() => setView("settings")} />
         ) : view === "wishlist" ? (
           <Wishlist toast={toast} />
         ) : view === "settings" ? (
@@ -348,6 +388,7 @@ export default function App() {
         )}
       </main>
 
+      {quick && <QuickSearch games={visible} onOpen={open} onPlay={play} onClose={() => setQuick(false)} commands={commands} />}
       {bigPicture && <BigPicture games={visible} recent={recent} favorites={visible.filter(isFav)} running={running} onPlay={play} onExit={() => setBigPicture(false)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.game)} onClose={() => setMenu(null)} />}
       {colMenu && <ContextMenu x={colMenu.x} y={colMenu.y} onClose={() => setColMenu(null)} items={[

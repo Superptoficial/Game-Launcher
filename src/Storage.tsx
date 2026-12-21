@@ -40,6 +40,12 @@ export default function Storage({ games, toast, onOpen }: { games: Game[]; toast
     ...[...new Set(all.map((x) => x.drive))].filter((l) => !drives.some((d) => d.letter === l)).map((l) => ({ letter: l, name: "", total: 0, free: 0 })),
   ];
   const max = list[0]?.size || 1;
+  const norm = (n: string) => n.toLowerCase().replace(/[™®©]/g, "").replace(/[^a-z0-9]/g, "");
+  const dupes = useMemo(() => {
+    const m = new Map<string, typeof all>();
+    for (const x of all) m.set(norm(x.g.name), [...(m.get(norm(x.g.name)) ?? []), x]);
+    return [...m.values()].filter((v) => v.length > 1 && new Set(v.map((x) => x.g.store)).size > 1);
+  }, [all]);
   const measuring = games.some((g) => !g.size_bytes && g.install_path && !g.custom && sizes[g.key] === undefined);
 
   const uninstall = async (g: Game) => {
@@ -82,6 +88,23 @@ export default function Storage({ games, toast, onOpen }: { games: Game[]; toast
           );
         })}
       </div>
+      {dupes.length > 0 && (
+        <div className="dupes">
+          <h3>Installed more than once</h3>
+          <p className="muted">These games are installed from more than one store. You could uninstall one copy to free space.</p>
+          {dupes.map((group) => (
+            <div key={group[0].g.key} className="dupe">
+              <b>{group[0].g.name}</b>
+              {group.map(({ g, size, drive: d }) => (
+                <span key={g.key} className="dupe-copy">
+                  {STORE_NAMES[g.store]} · {d} · {size ? formatSize(size) : "…"}
+                  {!g.custom && <button className="link-btn" onClick={() => setConfirm(g)}>Uninstall</button>}
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       {drive && <div className="drive-filter">Showing games on {drive} <button className="link-btn" onClick={() => setDrive(null)}>Show all drives</button></div>}
       <div className="storage-list">
         {list.map(({ g, size }) => (

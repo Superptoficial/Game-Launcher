@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Game, STORE_NAMES, formatAgo, formatPlaytime, formatSize, plainText } from "./types";
+import { Game, STORE_NAMES, formatAgo, formatPlaytime, formatSize, loadJSON, plainText, saveJSON } from "./types";
 
 type SteamData = {
   short_description?: string;
@@ -17,6 +17,7 @@ type SteamData = {
 };
 type StoreInfo = { app_id: string; matched: boolean; data: SteamData };
 type News = { title: string; url: string; date: number; contents: string; feed: string };
+type Folder = { label: string; path: string };
 type Achievement = { name: string; description?: string; icon: string; achieved: boolean; unlocked: number | null };
 
 const infoCache = new Map<string, StoreInfo | string>();
@@ -35,6 +36,20 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
   const [shot, setShot] = useState<string | null>(null);
   const [logoOk, setLogoOk] = useState(true);
   const [heroOk, setHeroOk] = useState(true);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [note, setNote] = useState("");
+
+  const loadFolders = () => { invoke<Folder[]>("game_folders", { key: game.key }).then(setFolders).catch(() => setFolders([])); };
+  useEffect(() => {
+    loadFolders();
+    setNote(loadJSON<Record<string, string>>("notes", {})[game.key] ?? "");
+  }, [game.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveNote = (text: string) => {
+    setNote(text);
+    const all = loadJSON<Record<string, string>>("notes", {});
+    if (text.trim()) all[game.key] = text; else delete all[game.key];
+    saveJSON("notes", all);
+  };
 
   useEffect(() => {
     let live = true;
@@ -189,12 +204,21 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
               <ul className="features">{data.categories.slice(0, 8).map((c) => <li key={c.description}>{c.description}</li>)}</ul>
             </div>
           )}
-          {game.install_path && (
-            <div className="panel">
-              <h4>Install folder</h4>
-              <p className="path" title={game.install_path}>{game.install_path}</p>
-            </div>
-          )}
+          <div className="panel">
+            <h4>Notes</h4>
+            <textarea className="notes" placeholder="Codes, builds, where you stopped…" value={note} onChange={(e) => saveNote(e.target.value)} />
+          </div>
+          <div className="panel">
+            <h4>Folders</h4>
+            {game.install_path && <button className="folder-link" title={game.install_path} onClick={() => invoke("open_folder", { path: game.install_path }).catch((e) => toast(String(e)))}><span>📁</span>Install folder</button>}
+            {folders.map((f) => (
+              <div key={f.path} className="folder-row">
+                <button className="folder-link" title={f.path} onClick={() => invoke("open_folder", { path: f.path }).catch((e) => toast(String(e)))}><span>📁</span>{f.label}</button>
+                {f.label.startsWith("★") && <button className="x" title="Remove shortcut" onClick={() => invoke("remove_game_folder", { key: game.key, path: f.path }).then(loadFolders)}>✕</button>}
+              </div>
+            ))}
+            <button className="link-btn" onClick={() => invoke<boolean>("add_game_folder", { key: game.key }).then((ok) => { if (ok) loadFolders(); }).catch((e) => toast(String(e)))}>＋ Add a folder (saves, mods…)</button>
+          </div>
         </aside>
       </div>
 

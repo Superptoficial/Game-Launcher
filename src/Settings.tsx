@@ -34,13 +34,47 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved, 
   const link = (url: string) => invoke("open_url", { url });
 
   const save = async () => {
-    if (!s) return;
+    const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried"];
+  const exportBackup = async () => {
+    const local: Record<string, unknown> = {};
+    for (const k of LOCAL_KEYS) { const v = localStorage.getItem(k); if (v != null) { try { local[k] = JSON.parse(v); } catch { local[k] = v; } } }
+    try { if (await invoke<boolean>("export_backup", { local })) toast("Backup saved"); }
+    catch (e) { toast(`Backup failed: ${e}`); }
+  };
+  const importBackup = async () => {
+    try {
+      const local = await invoke<Record<string, unknown> | null>("import_backup");
+      if (!local) return;
+      for (const k of LOCAL_KEYS) if (k in local) localStorage.setItem(k, JSON.stringify(local[k]));
+      toast("Backup restored — reloading…");
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (e) { toast(`Restore failed: ${e}`); }
+  };
+
+  if (!s) return;
     try {
       await invoke("save_settings", { settings: s, autostart });
       setDirty(false);
       toast("Settings saved");
       onSaved();
     } catch (e) { toast(String(e)); }
+  };
+
+  const LOCAL_KEYS = ["favorites", "hidden", "collections", "notes", "theme", "sort", "cardSize", "artTried"];
+  const exportBackup = async () => {
+    const local: Record<string, unknown> = {};
+    for (const k of LOCAL_KEYS) { const v = localStorage.getItem(k); if (v != null) { try { local[k] = JSON.parse(v); } catch { local[k] = v; } } }
+    try { if (await invoke<boolean>("export_backup", { local })) toast("Backup saved"); }
+    catch (e) { toast(`Backup failed: ${e}`); }
+  };
+  const importBackup = async () => {
+    try {
+      const local = await invoke<Record<string, unknown> | null>("import_backup");
+      if (!local) return;
+      for (const k of LOCAL_KEYS) if (k in local) localStorage.setItem(k, JSON.stringify(local[k]));
+      toast("Backup restored — reloading…");
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (e) { toast(`Restore failed: ${e}`); }
   };
 
   if (!s) return <div className="page"><p className="msg">Loading…</p></div>;
@@ -68,6 +102,15 @@ export default function SettingsView({ theme, themes, setTheme, toast, onSaved, 
           <span><b>Close to tray</b><small>The ✕ button hides the window instead of quitting. Right-click the tray icon to launch favorites or quit.</small></span></label>
         <label className="check"><input type="checkbox" checked={s.price_alerts} onChange={(e) => set("price_alerts", e.target.checked)} />
           <span><b>Price alerts</b><small>Checks wishlist prices every 6 hours and notifies you when a game hits your target.</small></span></label>
+      </section>
+
+      <section className="set-group">
+        <h3>Backup</h3>
+        <p className="set-help">Save your playtime, favorites, collections, hidden games, notes, custom games, artwork, folder shortcuts and wishlist to one file. Restore it after reinstalling Windows or on another PC. API keys aren't included.</p>
+        <div className="update-row">
+          <button className="btn" onClick={exportBackup}>Export backup…</button>
+          <button className="btn" onClick={importBackup}>Restore from backup…</button>
+        </div>
       </section>
 
       <section className="set-group">
