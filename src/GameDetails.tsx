@@ -148,12 +148,13 @@ export default function GameDetails({ game, running, onBack, onPlay, fav, onFav,
             ))}
           </div>
         </div>
-        <div className="spacer" />
+        <div className="icon-group">
         <button className={fav ? "icon-btn on" : "icon-btn"} onClick={onFav} title="Favorite">★</button>
         <button className="icon-btn" title="Change artwork" onClick={onArt}>🖼</button>
         {game.install_path && <button className="icon-btn" title="Browse local files" onClick={() => invoke("open_folder", { path: game.install_path }).catch((e) => toast(String(e)))}>📁</button>}
         {info && <button className="icon-btn" title="Steam store page" onClick={() => invoke("open_store_page", { appId: info.app_id })}>🛒</button>}
         <button className="icon-btn" title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(r.left, r.bottom + 4); }}>⋯</button>
+        </div>
       </div>
 
       <div className="details-body">

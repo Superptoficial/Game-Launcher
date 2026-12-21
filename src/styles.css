@@ -546,3 +546,8 @@ kbd { display: inline-block; min-width: 26px; padding: 2px 8px; margin-right: 6p
 .stat b, .stat span { white-space: nowrap; }
 [data-theme="custom"] .btn.primary { background: var(--c-play); color: #fff; }
 [data-theme="custom"] .btn.primary:hover:not(:disabled) { background: var(--green-hi); }
+.icon-group { display: flex; gap: 6px; margin-left: auto; }
+.icon-group .icon-btn { width: 34px; height: 34px; font-size: 14px; }
+.actionbar { gap: 16px; padding-left: 28px; padding-right: 28px; }
+.play.big { padding: 12px 30px; }
+.icon-group { gap: 4px; }
